@@ -234,9 +234,11 @@ class SurfaceTest(unittest.TestCase):
             [b"b", b"deps", b"D -pytest", b"requirements-dev.txt"]]))
 
     def test_install_files(self):
-        self.on_branch("b", {"setup.py": "import os\n", "pkg/evil.pth": "import os\n"})
+        self.on_branch("b", {"setup.py": "import os\n", "pkg/evil.pth": "import os\n",
+                             "pkg/evil.start": "pkg:run\n"})
         self.assertEqual(self.run_one("b"), (1, [
             [b"b", b"install", b"A", b"pkg/evil.pth"],
+            [b"b", b"install", b"A", b"pkg/evil.start"],
             [b"b", b"install", b"A", b"setup.py"]]))
 
     def test_pyproject_build_system_only_when_touched(self):

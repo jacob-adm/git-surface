@@ -51,7 +51,7 @@ _DRIVER_RE = re.compile(rb"(?:^|\s)(diff|filter|merge)=(\S+)")
 # Python starts.
 INSTALL_NAMES = {b"setup.py", b"sitecustomize.py", b"usercustomize.py", b"binding.gyp",
                  b"build.rs"}
-INSTALL_SUFFIXES = (b".pth",)
+INSTALL_SUFFIXES = (b".pth", b".start")  # Python 3.15 and later run .start files (PEP 829)
 # npm runs these scripts on install, or when a package is installed from git.
 NPM_LIFECYCLE = ("preinstall", "install", "postinstall", "prepare", "prepack", "postpack",
                  "prepublish")
