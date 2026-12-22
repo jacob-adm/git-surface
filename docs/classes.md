@@ -51,7 +51,8 @@ Detail: the status letter.
 ## install: what runs when the project is installed or built, or when Python starts
 
 - Anywhere: `setup.py`, `sitecustomize.py`, `usercustomize.py`, `binding.gyp` (npm builds it on
-  install), `build.rs` (Cargo runs it on build), and any `*.pth` file.
+  install), `build.rs` (Cargo runs it on build), and any `*.pth` or
+  `*.start` file (Python 3.15 and later run the entry points a `.start` file names).
   Detail: the status letter.
 - `pyproject.toml` when an added line is inside its `[build-system]` table (the build backend
   and its requirements). Detail: `M [build-system]` (or `A`).
