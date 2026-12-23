@@ -26,11 +26,16 @@ HOOK_ROOT_FILES = {b".pre-commit-config.yaml", b".pre-commit-hooks.yaml", b"left
                    b"lefthook-local.yml"}
 
 # agent: files a coding agent or an editor runs, or reads as instructions.
-AGENT_PREFIXES = (b".claude/", b".cursor/", b".devcontainer/")
+AGENT_PREFIXES = (b".claude/", b".cursor/", b".devcontainer/", b".gemini/", b".github/agents/",
+                  b".github/copilot/", b".github/hooks/", b".github/instructions/",
+                  b".github/skills/")
+# Codex and opencode read these folders in every directory from the one they start in upwards.
+AGENT_DIRS = {b".agents", b".codex", b".opencode"}
 AGENT_ROOT_FILES = {b".mcp.json", b".cursorrules", b".windsurfrules", b".devcontainer.json",
                     b".vscode/tasks.json", b".vscode/mcp.json",
                     b".github/copilot-instructions.md"}
-AGENT_NAMES = {b"AGENTS.md", b"CLAUDE.md", b"GEMINI.md"}
+AGENT_NAMES = {b"AGENTS.md", b"AGENTS.override.md", b"CLAUDE.md", b"GEMINI.md", b"opencode.json",
+               b"opencode.jsonc"}
 
 # repo: files that change what git fetches, or who must review and what is updated for you.
 REPO_ROOT_FILES = {b".gitmodules", b"CODEOWNERS", b".github/CODEOWNERS", b"docs/CODEOWNERS",
@@ -129,7 +134,8 @@ def path_classes(path):
         found.add("ci")
     if path.startswith(HOOK_PREFIXES) or path in HOOK_ROOT_FILES:
         found.add("hook")
-    if path.startswith(AGENT_PREFIXES) or path in AGENT_ROOT_FILES or name in AGENT_NAMES:
+    if (path.startswith(AGENT_PREFIXES) or path in AGENT_ROOT_FILES or name in AGENT_NAMES
+            or not AGENT_DIRS.isdisjoint(path.split(b"/")[:-1])):
         found.add("agent")
     if path in REPO_ROOT_FILES:
         found.add("repo")
