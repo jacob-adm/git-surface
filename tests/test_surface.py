@@ -64,10 +64,23 @@ class SurfaceTest(unittest.TestCase):
             [b"b", b"agent", b"A", b".vscode/tasks.json"],
             [b"b", b"agent", b"A", b"pkg/AGENTS.md"]]))
 
+    def test_folders_of_other_agents(self):
+        paths = [".agents/skills/x/SKILL.md", ".codex/agents/x.toml", ".gemini/commands/x.toml",
+                 ".github/agents/x.agent.md", ".github/copilot/x.json",
+                 ".github/hooks/x.json", ".github/instructions/x.instructions.md",
+                 ".github/skills/x/SKILL.md", ".opencode/plugins/x.ts", "opencode.json",
+                 "pkg/.agents/skills/x/SKILL.md", "pkg/.codex/agents/x.toml",
+                 "pkg/.opencode/commands/x.md", "pkg/AGENTS.override.md", "pkg/opencode.jsonc"]
+        self.on_branch("b", {path: "{}\n" for path in paths})
+        self.assertEqual(self.run_one("b"), (1, [
+            [b"b", b"agent", b"A", path.encode()] for path in paths]))
+
     def test_agent_names_are_exact(self):
         # Only the listed paths: other editor settings and look-alike names are not agent files.
         self.on_branch("b", {".vscode/settings.json": "{}\n", "docs/AGENTS.md.bak": "a\n",
-                             "notes/claude.md": "a\n", "src/.mcp.json": "{}\n"})
+                             "notes/claude.md": "a\n", "src/.mcp.json": "{}\n",
+                             "docs/.codex": "a\n", "x.agents/a.md": "a\n",
+                             "src/.gemini/a.json": "{}\n", ".github/skills.md": "a\n"})
         self.assertEqual(self.run_one("b"), (0, []))
 
     def test_repo_files(self):

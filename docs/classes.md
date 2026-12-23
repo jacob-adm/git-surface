@@ -27,11 +27,24 @@ Detail: the status letter.
 ## agent: what a coding agent or an editor runs, or reads as instructions
 
 - Anything under `.claude/` (settings, hooks, commands, subagents, skills), `.cursor/` (rules and
-  MCP servers) or `.devcontainer/` (commands run when the container is created).
+  MCP servers), `.gemini/` (settings, hooks, commands, subagents, skills) or `.devcontainer/`
+  (commands run when the container is created).
+- Anything under `.github/hooks/`, `.github/agents/`, `.github/skills/`, `.github/instructions/` or
+  `.github/copilot/` (GitHub Copilot).
+- Anything in a folder named `.codex/` (Codex settings, hooks, subagents), `.agents/` (skills, read
+  by several agents) or `.opencode/` (opencode plugins, commands, agents, skills), at any depth:
+  these agents read the folder in each directory from the one they start in upwards.
 - At the root: `.mcp.json`, `.cursorrules`, `.windsurfrules`, `.devcontainer.json`,
   `.vscode/tasks.json` (tasks can run when the folder is opened), `.vscode/mcp.json`,
   `.github/copilot-instructions.md`.
-- Anywhere: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`.
+- Anywhere: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `GEMINI.md`, `opencode.json`,
+  `opencode.jsonc`.
+
+The paths for Codex, Gemini CLI, opencode and GitHub Copilot come from each vendor's documentation,
+read on 23 December 2026. In the 30 newest merged pull requests of each of 100 public repositories
+(2,970 in all), the paths added on that date (`.gemini/`, the `.github/` folders, the folders at any
+depth, `AGENTS.override.md` and the `opencode` files) give 17 pull requests an extra `agent` record;
+12 of them had none before.
 
 Detail: the status letter.
 
