@@ -34,7 +34,9 @@
 
 - It runs only `git` (`rev-parse`, `merge-base`, `diff`, `cat-file`), without a shell, with
   `LC_ALL=C`, in the current repository. It never writes to the repository and never runs code
-  from it: no hooks, no build, no install.
+  from it: no hooks, no build, no install. git may not fetch, because that can run commands the
+  repository's config names. In a partial clone (`git clone --filter`) with a needed object
+  missing, it exits 2; run `git fetch --refetch --no-filter` there first.
 - It reads blobs only for `package.json`, `pyproject.toml` and `requirements*.txt`, and for a
   file with a NUL byte on an added line, to see whether it is binary. It parses `package.json`
   with Python's `json` module.

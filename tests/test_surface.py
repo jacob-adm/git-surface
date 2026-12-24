@@ -495,6 +495,28 @@ class ErrorTest(unittest.TestCase):
         self.assertEqual(self.repo.surface("nope", data=""),
                          (2, b"", b"git-surface: unknown ref or not a commit: nope\n"))
 
+    def test_a_missing_object_is_not_fetched(self):
+        # In a partial clone git would run the remote's uploadpack command to fetch it.
+        self.repo.branch("b")
+        self.repo.write("a", "b\n")
+        self.repo.commit()
+        oid = self.repo.git("rev-parse", "HEAD:a").strip().decode()
+        script, ran = (os.path.join(self.repo.home, name).replace("\\", "/") for name in ("f", "ran"))
+        with open(script, "w", newline="\n") as f:
+            f.write("#!/bin/sh\ntouch '%s'\nexit 1\n" % ran)
+        os.chmod(script, 0o755)
+        for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "o"),
+                           ("remote.o.promisor", "true"), ("remote.o.url", self.repo.home),
+                           ("remote.o.uploadpack", script)):
+            self.repo.git("config", key, value)
+        blob = os.path.join(self.repo.path, ".git", "objects", oid[:2], oid[2:])
+        os.chmod(blob, 0o600)
+        os.remove(blob)
+        code, out, err = self.repo.surface("main", data="b\n")
+        self.assertFalse(os.path.exists(ran), "the remote's uploadpack command ran")
+        self.assertEqual((code, out), (2, b""))
+        self.assertIn(b"partial clone", err)
+
     def test_missing_base(self):
         code, _, err = self.repo.surface(data="main\n")
         self.assertEqual(code, 2)
