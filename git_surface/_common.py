@@ -202,8 +202,15 @@ def write_record(fields, zero):
     write_stdout(b"\t".join(fields) + (b"\0" if zero else b"\n"))
 
 
+PARTIAL_CLONE = ('the repository is a partial clone and an object is missing; run '
+                 '"git fetch --refetch --no-filter" in it first')
+
+
 def git(args):
     """Run git with list arguments (never a shell) and LC_ALL=C.
+
+    git may not use any transport: fetching a missing object of a partial clone runs commands
+    that the repository's config names, such as remote.NAME.uploadpack.
 
     Args:
         args: The arguments after "git", str or bytes.
@@ -216,6 +223,7 @@ def git(args):
     """
     env = dict(os.environ)
     env["LC_ALL"] = "C"
+    env["GIT_ALLOW_PROTOCOL"] = "none"
     argv = ["git"]
     for arg in args:
         if isinstance(arg, bytes):
@@ -233,8 +241,15 @@ def git(args):
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def missing_object(stderr):
+    """Whether git failed because it was not allowed to fetch an object."""
+    return b"promisor remote" in stderr or (b"transport '" in stderr and b"not allowed" in stderr)
+
+
 def git_error(stderr, code):
     """Describe a git failure in one escaped line."""
+    if missing_object(stderr):
+        return PARTIAL_CLONE
     lines = stderr.strip().splitlines()
     if lines:
         return show(lines[0])
