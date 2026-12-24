@@ -125,6 +125,16 @@ class SurfaceTest(unittest.TestCase):
             [b"b", b"deps", b"M +@scope/x +evil a 1->2", b"package.json"],
             [b"b", b"install", b"M scripts.postinstall", b"package.json"]]))
 
+    def test_npm_scripts_that_run_on_install_around_prepare(self):
+        # npm install runs preprepare and postprepare around prepare, and dependencies
+        # after it changes node_modules.
+        self.on_branch("b", {"package.json": '{"scripts": {"preprepare": "sh a",'
+                                             ' "postprepare": "sh b", "dependencies": "sh c"}}\n'})
+        self.assertEqual(self.run_one("b"), (1, [
+            [b"b", b"deps", b"A", b"package.json"],
+            [b"b", b"install", b"A scripts.dependencies scripts.postprepare scripts.preprepare",
+             b"package.json"]]))
+
     def test_unparsable_package_json(self):
         self.on_branch("b", {"package.json": "{not json\n"})
         self.assertEqual(self.run_one("b"), (1, [
@@ -361,6 +371,27 @@ class SurfaceTest(unittest.TestCase):
     def test_binary_file_content_is_skipped(self):
         self.on_branch("b", {"img.bin": b"\x00\xe2\x80\xae\n"})
         self.assertEqual(self.run_one("b"), (0, []))
+
+    def test_nul_byte_after_the_first_8000_bytes_does_not_skip_a_file(self):
+        # git, and so a diff a reviewer reads, calls a file binary only for a NUL byte in
+        # its first 8000 bytes; a NUL further on must not turn the checks off.
+        pad = "ordinary text\n" * 600
+        self.on_branch("b", {"src/x.c": "/* \u202e */\n" + pad + "/* \x00 */\n",
+                             "AGENTS.md": "Rules.\U000E0041\n" + pad + "\x00\n",
+                             "late.md": pad + "<!-- x \x00 -->\n",
+                             "img.bin": "\x00" + pad + "\u202e\n"})
+        self.assertEqual(self.run_one("b"), (1, [
+            [b"b", b"agent", b"A", b"AGENTS.md"],
+            [b"b", b"hidden", b"U+E0000..U+E007F line 1", b"AGENTS.md"],
+            [b"b", b"hidden", b"<!-- line 601", b"late.md"],
+            [b"b", b"hidden", b"U+202E line 1", b"src/x.c"]]))
+        # A modified file: the NUL is on an added line, the start of the file is not.
+        self.repo.git("checkout", "-q", "-f", "main")
+        self.repo.write("big.txt", pad)
+        self.repo.commit("big")
+        self.on_branch("c", {"big.txt": pad + "\u2066 \x00\n"})
+        self.assertEqual(self.run_one("c"), (1, [
+            [b"c", b"hidden", b"U+2066 line 601", b"big.txt"]]))
 
     def test_deleted_workflow_is_reported(self):
         self.repo.write(".github/workflows/sec.yml", "on: push\n")

@@ -125,6 +125,15 @@ class ForTerminalTest(unittest.TestCase):
         self.assertEqual(for_terminal(b"\xff\xfe"), b"\\xff\\xfe")
         self.assertEqual(for_terminal("café".encode("utf-8")), "café".encode("utf-8"))
 
+    def test_bidirectional_controls_are_escaped(self):
+        # A terminal that lays out right-to-left text would show "evil\u202egnp.sh" as
+        # "evilhs.png"; one that does not shows the control as nothing.
+        for char in "\u061c\u200e\u200f\u202a\u202e\u2066\u2069":
+            raw = char.encode("utf-8")
+            self.assertEqual(for_terminal(b"a" + raw + b"b"),
+                             b"a" + b"".join(b"\\x%02x" % byte for byte in raw) + b"b")
+        self.assertEqual(for_terminal("\u05d0\u200d".encode("utf-8")), "\u05d0\u200d".encode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

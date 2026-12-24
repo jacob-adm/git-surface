@@ -69,8 +69,9 @@ Detail: the status letter.
   Detail: the status letter.
 - `pyproject.toml` when an added line is inside its `[build-system]` table (the build backend
   and its requirements). Detail: `M [build-system]` (or `A`).
-- `package.json` when one of the npm scripts `preinstall`, `install`, `postinstall`, `prepare`,
-  `prepack`, `postpack` or `prepublish` is added, changed or removed. Detail: the status letter
+- `package.json` when one of the npm scripts `preinstall`, `install`, `postinstall`, `preprepare`,
+  `prepare`, `postprepare`, `prepack`, `postpack`, `prepublish` or `dependencies` (run after
+  `npm install` changes `node_modules`) is added, changed or removed. Detail: the status letter
   and each such script, for example `M scripts.postinstall`.
 - `package.json` when either version is not a JSON object (or is nested too deeply for Python's
   JSON parser), so its scripts cannot be compared. A submodule at a manifest path has no content
@@ -145,8 +146,9 @@ Detail: the status letter, then ` +x` if the file became executable, for example
 
 ## hidden: content a human reader may not see
 
-Only lines the branch adds are checked; a removed line is never reported. A file with a NUL
-byte on an added line is treated as binary and not checked.
+Only lines the branch adds are checked; a removed line is never reported. A file is treated as
+binary and not checked when, as git decides, the first 8000 bytes of its new version hold a NUL
+byte; a NUL byte further on does not stop the checks.
 
 - In Markdown files (`*.md`, `*.markdown`, `*.mdx`, case-insensitive): an HTML comment `<!--`,
   or an opening or closing tag `img`, `picture`, `source`, `svg`, `script`, `style`, `iframe`,

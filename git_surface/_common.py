@@ -158,11 +158,17 @@ def _stdout_is_terminal():
     return _TERMINAL[0]
 
 
+# U+061C, LRM, RLM, the embeddings and overrides U+202A..U+202E, the isolates U+2066..U+2069.
+_BIDI = frozenset([0x061C, 0x200E, 0x200F] + list(range(0x202A, 0x202F)) +
+                  list(range(0x2066, 0x206A)))
+
+
 def for_terminal(field):
     """Return FIELD with every byte a terminal could act on written as an escape.
 
-    C0 controls, DEL, C1 controls and bytes that are not valid UTF-8 become \\xHH, one per
-    byte; a backslash is doubled. Printable UTF-8 passes through.
+    C0 controls, DEL, C1 controls, the bidirectional controls (which make a terminal that
+    lays out right-to-left text reorder what follows) and bytes that are not valid UTF-8
+    become \\xHH, one per byte; a backslash is doubled. Printable UTF-8 passes through.
 
     Args:
         field: bytes.
@@ -178,7 +184,7 @@ def for_terminal(field):
         elif 0xDC80 <= code <= 0xDCFF:
             # surrogateescape maps an invalid byte B to U+DC00 + B.
             out.append("\\x%02x" % (code - 0xDC00))
-        elif code < 0x20 or 0x7F <= code <= 0x9F:
+        elif code < 0x20 or 0x7F <= code <= 0x9F or code in _BIDI:
             out.extend("\\x%02x" % byte for byte in char.encode("utf-8"))
         else:
             out.append(char)
