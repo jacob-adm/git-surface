@@ -125,6 +125,16 @@ class SurfaceTest(unittest.TestCase):
             [b"b", b"deps", b"M +@scope/x +evil a 1->2", b"package.json"],
             [b"b", b"install", b"M scripts.postinstall", b"package.json"]]))
 
+    def test_npm_scripts_that_run_on_install_around_prepare(self):
+        # npm install runs preprepare and postprepare around prepare, and dependencies
+        # after it changes node_modules.
+        self.on_branch("b", {"package.json": '{"scripts": {"preprepare": "sh a",'
+                                             ' "postprepare": "sh b", "dependencies": "sh c"}}\n'})
+        self.assertEqual(self.run_one("b"), (1, [
+            [b"b", b"deps", b"A", b"package.json"],
+            [b"b", b"install", b"A scripts.dependencies scripts.postprepare scripts.preprepare",
+             b"package.json"]]))
+
     def test_unparsable_package_json(self):
         self.on_branch("b", {"package.json": "{not json\n"})
         self.assertEqual(self.run_one("b"), (1, [

@@ -69,8 +69,9 @@ Detail: the status letter.
   Detail: the status letter.
 - `pyproject.toml` when an added line is inside its `[build-system]` table (the build backend
   and its requirements). Detail: `M [build-system]` (or `A`).
-- `package.json` when one of the npm scripts `preinstall`, `install`, `postinstall`, `prepare`,
-  `prepack`, `postpack` or `prepublish` is added, changed or removed. Detail: the status letter
+- `package.json` when one of the npm scripts `preinstall`, `install`, `postinstall`, `preprepare`,
+  `prepare`, `postprepare`, `prepack`, `postpack`, `prepublish` or `dependencies` (run after
+  `npm install` changes `node_modules`) is added, changed or removed. Detail: the status letter
   and each such script, for example `M scripts.postinstall`.
 - `package.json` when either version is not a JSON object (or is nested too deeply for Python's
   JSON parser), so its scripts cannot be compared. A submodule at a manifest path has no content
