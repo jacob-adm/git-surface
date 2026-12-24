@@ -160,6 +160,12 @@ def blob(oid, mode):
     return out
 
 
+def _binary(oid, mode):
+    """Return True if a blob is binary as git decides: a NUL byte in its first 8000 bytes."""
+    data = blob(oid, mode)
+    return data is not None and b"\0" in data[:8000]
+
+
 def config_files(commit):
     """Return {path: text} for the CI and hook files at a commit.
 
@@ -236,8 +242,9 @@ def findings(mb, sha, zero):
                 found.add(("install", status + " [build-system]", path))
         if "deps" in classes:
             found.add(("deps", deps_detail, path))
-        # A NUL byte on an added line marks a binary file: no text checks on it.
-        if not any(b"\0" in text for _, text in lines):
+        # A binary file gets no text checks. git calls a file binary for a NUL byte in its
+        # first 8000 bytes only, so a NUL further on cannot hide the lines a reviewer sees.
+        if not (any(b"\0" in text for _, text in lines) and _binary(new_oid, new_mode)):
             for kind, number in classify.hidden_findings(path, lines).items():
                 found.add(("hidden", "%s line %d" % (kind, number), path))
     return sorted(found, key=lambda f: (f[0], f[2], f[1].encode("ascii")))

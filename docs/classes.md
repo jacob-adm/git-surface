@@ -145,8 +145,9 @@ Detail: the status letter, then ` +x` if the file became executable, for example
 
 ## hidden: content a human reader may not see
 
-Only lines the branch adds are checked; a removed line is never reported. A file with a NUL
-byte on an added line is treated as binary and not checked.
+Only lines the branch adds are checked; a removed line is never reported. A file is treated as
+binary and not checked when, as git decides, the first 8000 bytes of its new version hold a NUL
+byte; a NUL byte further on does not stop the checks.
 
 - In Markdown files (`*.md`, `*.markdown`, `*.mdx`, case-insensitive): an HTML comment `<!--`,
   or an opening or closing tag `img`, `picture`, `source`, `svg`, `script`, `style`, `iframe`,

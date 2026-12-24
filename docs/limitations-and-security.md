@@ -25,8 +25,9 @@
   workflow is reported).
 - **Renames are not detected.** A renamed file is a deletion and an addition, so its every line
   counts as added.
-- **Binary files are skipped** for the content checks, by the presence of a NUL byte on an added
-  line. A file that is binary but has no NUL byte is checked as text.
+- **Binary files are skipped** for the content checks. As git does, a file is binary when the
+  first 8000 bytes of its new version hold a NUL byte. UTF-16 text has NUL bytes, so it is
+  skipped too. A file that is binary but has no NUL byte there is checked as text.
 - **Case.** Path rules are case-sensitive except where [Classes](classes.md) says otherwise.
 
 ## What it reads and runs
@@ -34,8 +35,9 @@
 - It runs only `git` (`rev-parse`, `merge-base`, `diff`, `cat-file`), without a shell, with
   `LC_ALL=C`, in the current repository. It never writes to the repository and never runs code
   from it: no hooks, no build, no install.
-- It reads blobs only for `package.json`, `pyproject.toml` and `requirements*.txt`, and parses
-  `package.json` with Python's `json` module.
+- It reads blobs only for `package.json`, `pyproject.toml` and `requirements*.txt`, and for a
+  file with a NUL byte on an added line, to see whether it is binary. It parses `package.json`
+  with Python's `json` module.
 - Repository content reaches the output only as paths and as the ASCII detail field; dependency
   names in the detail are limited to a safe character set. On a terminal, control bytes in a
   ref or path are escaped so a crafted name cannot move the cursor or recolour the screen.
