@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: python -m pip install git-surface==0.8.0
+      - run: python -m pip install git-surface==0.9.0
       - name: Report changes to what runs or is trusted
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -53,7 +53,7 @@ repos:
       - id: git-surface
         name: git-surface
         language: python
-        additional_dependencies: [git-surface==0.8.0]
+        additional_dependencies: [git-surface==0.9.0]
         stages: [pre-push]
         pass_filenames: false
         always_run: true
@@ -62,7 +62,7 @@ repos:
 
 ## Tested
 
-Tested on 24 December 2026 with git-surface 0.8.0: the two `run` steps of the workflow, copied
+Tested on 24 December 2026 with git-surface 0.9.0: the two `run` steps of the workflow, copied
 from this page, in a Linux container with Python 3.13, on a branch for each change. The complete
 workflow was last run on GitHub on 28 November 2026, with git-surface 0.5.0 and the same results
 for every row but the `.start` file, the agent files, the hidden character and the npm script, which
