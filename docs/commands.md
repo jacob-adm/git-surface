@@ -43,7 +43,8 @@ ref TAB class TAB detail TAB path
   bytewise. The same repository and the same input give byte-identical output.
 - In LF mode, a ref or path holding TAB, LF or CR cannot be written as a line: the command exits
   2 with a message naming `-z`. Output to a pipe or file is never quoted or escaped. On a
-  terminal, control bytes and bytes that are not valid UTF-8 are shown as `\xHH`.
+  terminal, control bytes, bidirectional controls (such as U+202E) and bytes that are not valid
+  UTF-8 are shown as `\xHH`, one per byte.
 
 To keep only the ref, class and path: `cut -f1,2,4`. To count findings per branch:
 `cut -f1 | uniq -c`.

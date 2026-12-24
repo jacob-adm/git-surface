@@ -40,6 +40,7 @@
   with Python's `json` module.
 - Repository content reaches the output only as paths and as the ASCII detail field; dependency
   names in the detail are limited to a safe character set. On a terminal, control bytes in a
-  ref or path are escaped so a crafted name cannot move the cursor or recolour the screen.
+  ref or path are escaped so a crafted name cannot move the cursor or recolour the screen, and
+  so are bidirectional controls, so it cannot reorder what the line shows.
 - Git configuration that could change which lines count as added (diff algorithm, prefixes,
   colour, submodule format, inter-hunk context, `.gitattributes` diff settings) is overridden on the command line.
