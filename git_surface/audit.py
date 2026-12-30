@@ -44,6 +44,7 @@ _HIDDEN = re.compile(r"\A(.+) line ([1-9][0-9]*)\Z")
 
 # Hidden kinds with their own severity; every other hidden kind is high.
 HIDDEN_SEVERITY = {ORDINARY: "low"}
+UNCOVERED = " uncovered"  # after a kind: code that is live now, not an added tag
 HIDDEN_SEVERITY.update((tag + " external", "medium") for tag in (
     "<details", "<img", "<input", "<picture", "<source", "<svg"))
 
@@ -70,6 +71,10 @@ def message(ref, cls, detail, path):
     """Return one sentence that says what the record means."""
     if cls == "hidden":
         match = _HIDDEN.match(detail)
+        if match and match.group(1).endswith(UNCOVERED):
+            return "%s may make %s in %s at line %s live: it was shown as code, and the lines " \
+                "around it changed" % (ref, _what(match.group(1)[:-len(UNCOVERED)]), path,
+                                       match.group(2))
         if match:
             return "%s adds %s to %s at line %s" % (ref, _what(match.group(1)), path,
                                                     match.group(2))
@@ -137,7 +142,9 @@ def finding(row, commit):
         match = _HIDDEN.match(row["detail"])
         if match:
             evidence["line"] = int(match.group(2))
-            severity = HIDDEN_SEVERITY.get(match.group(1))
+            kind = match.group(1)
+            severity = HIDDEN_SEVERITY.get(kind[:-len(UNCOVERED)] if kind.endswith(UNCOVERED)
+                                           else kind)
     suffix = ""
     judged = risk(row)
     if judged:

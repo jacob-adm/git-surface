@@ -37,9 +37,10 @@ class Visible(unittest.TestCase):
                     '<svg height="0.0">', '<svg style="opacity: 0.0">', '<input type="hid&#100;en">',
                     '<svg style="display:/**/none">', '<input type={"hidden"}>', "<input type={`hidden`}>",
                     '<input value={a => b} type="hidden">', "<svg a={()=>1} onClick={x}>",
+                    '<svg/style="display&#58;none">', '<svg class="a"style="display&#58;none">',
                     "<svg", '<svg title="', "<svg " + "a " * 1100 + ">"):
             with self.subTest(tag=tag[:60]):
-                name = "<" + tag[1:].split()[0]
+                name = "<" + tag[1:].split()[0].split("/")[0]
                 self.assertEqual(kinds(tag), {name: 1})
 
     def test_hidden_tag_inside_a_visible_one(self):
@@ -56,6 +57,11 @@ class Visible(unittest.TestCase):
                     '<svg style="background:url(https://e.example/p)">', '<source srcset="/\\e.example/p">'):
             with self.subTest(tag=tag):
                 self.assertEqual(kinds(tag), {tag.split()[0] + " external": 1})
+        for tag in ('<source srcSet={dark ? "https://e.example/a" : "b"}>', '<source srcSet={ "https://e.example/p" }>',
+                    "<svg style={{ backgroundImage: 'url(https://e.example/p)' }}>"):
+            with self.subTest(tag=tag):
+                self.assertEqual(kinds(tag), {tag.split()[0] + " external": 1})
+        self.assertEqual(kinds('<svg xmlns="http://www.w3.org/2000/svg" a={b}>'), {"html": 1})
         self.assertEqual(kinds('<svg xmlns="http://www.w3.org/2000/svg" opacity="0.5">'), {"html": 1})
 
     def test_active_tags_and_comments_keep_their_name(self):
@@ -84,11 +90,12 @@ class Code(unittest.TestCase):
                      "> ```\n> a\n> ```\n<script>", "a `b\n```\nx\n\ny\n```\n<script>",
                      "- a\n\n    ```\n  ```\n  <script>\n", "- a\n\n  ```\n```\n```\n<script>",
                      "<pre>\n\n```\n</pre>\n<script>", "    <pre>\n\n<!--</pre>\n\n```\n1. a\n\n<script>",
-                     "- <!--\n\n  ```<script>```", "<?\n\n```\n?>\n<script>",
+                     "- <!--\n\n  ```<script>```", "<?\n\n```\n?>\n<script>", "<?-->\n\n```\n<script>",
                      "`\r\r<script> `", "1. a\n\n   ```\n   x\n    ```\n\n   <script>",
                      "- a\n\n  ~~~\n  x\n     ~~~\n\n  <script>", "https://a.example/`<script>`",
                      "www.a.example/`<script>`", "```\nx\n```\f\ny\n```\n<script>",
-                     "<div>\n\f\n```\n<script>\n```", "\ufeff```\nx\n\ny\n```\n<script>", "  ```\ncode\n\n```\n<script>"):
+                     "<div>\n\f\n```\n<script>\n```", "\ufeff```\nx\n\ny\n```\n<script>",
+                     "\ufeff- ```\n\n  x\n\n  ```\n  <script>", "  ```\ncode\n\n```\n<script>"):
             with self.subTest(text=text):
                 self.assertIn("<script", kinds(text))
 
@@ -99,9 +106,30 @@ class Code(unittest.TestCase):
                            (b"<b>\n```\n<script>\n<details>\n<!-- x -->\n```\n", {1})):
             with self.subTest(new=new):
                 found = classify.uncovered_findings(old, new, added)
-                self.assertEqual(list(found), ["<script"])
+                self.assertEqual(list(found), ["<script uncovered"])
         self.assertEqual(classify.uncovered_findings(old, b"b\n\n" + old, {1, 2}), {})
         self.assertEqual(classify.uncovered_findings(b"<script>\n", b"x\n<script>\n", {1}), {})
+
+    def test_ordinary_additions_above_old_code_report_nothing(self):
+        old = "# t\n\n```html\n<script>\n```\n\nUse `<iframe>` too.\n"
+        for above in ("1. a\n\n    ```\n    x\n    ```\n\n", "> ```sh\n> x\n> ```\n\n", "- ```sh\n  x\n  ```\n\n",
+                      "```a|b\nx\n```\n\n", "<!DOCTYPE html>\n\n", "    <!-- x -->\n\n", "a ` b\n\n", "text\n\n",
+                      "<details>\n\n```\nx\n```\n\n</details>\n\n"):
+            with self.subTest(above=above):
+                added = set(range(1, above.count("\n") + 1))
+                self.assertEqual(classify.uncovered_findings(
+                    old.encode(), (above + old).encode(), added), {})
+        for line in ("Run it:<br>\n", "In C:\\tmp run:\n", "a <!-- x -->\n"):
+            with self.subTest(line=line):
+                self.assertEqual(classify.uncovered_findings(
+                    old.encode(), old.replace("```html", line + "```html").encode(), {3}), {})
+
+    def test_unclear_layout_with_a_fence_removed(self):
+        old = b"- ```\n  x\n  ```\n\n`<script>`\n\n~~~\n<form>\n~~~\n"
+        self.assertEqual(classify.uncovered_findings(old, old, set()), {})
+        old = b"```\n<form>\n```\n\n- ```\n  x\n  ```\n"
+        new = b"- ```\n<form>\n```\n\n- ```\n  x\n  ```\n"
+        self.assertEqual(list(classify.uncovered_findings(old, new, {1})), ["<form uncovered"])
 
     def test_comment_in_code_is_still_reported(self):
         self.assertEqual(kinds("```\n<!-- x -->\n```"), {"<!--": 2})
@@ -154,7 +182,7 @@ class AuditJson(unittest.TestCase):
             ("bad.md", "<!-- line 1", "high"), ("bad.md", "<details line 4", "high"),
             ("bad.md", "<script line 2", "high"), ("bad.md", "U+200B line 3", "high"),
             ("fence.md", "html line 3", "low"), ("guide.md", "html line 1", "low"),
-            ("open.md", "<script line 1", "high")])
+            ("open.md", "<script uncovered line 1", "high")])
 
 
 if __name__ == "__main__":

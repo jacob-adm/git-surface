@@ -176,8 +176,10 @@ Detail: the status letter, then ` +x` if the file became executable, for example
 ## hidden: content a human reader may not see
 
 Only lines the branch adds are checked; a removed line is never reported. There is one exception: a
-tag on an unchanged line of a Markdown file that was shown as code and may now be live, because the
-branch changed the lines around it, for example by removing a fence. A file is treated as
+tag on an unchanged line of a Markdown file that was shown as code and is now live, because the
+branch changed the lines around it, for example by removing a fence. Its detail says `uncovered`, as
+in `<script uncovered line 3`. Where the new file cannot be read with certainty (see below), this is
+reported only when the branch removes a fence line or adds an odd number of them. A file is treated as
 binary and not checked when, as git decides, the first 8000 bytes of its new version hold a NUL
 byte; a NUL byte further on does not stop the checks.
 
@@ -229,7 +231,7 @@ that has any:
   line. When it is not certain that text is code, its tags are reported as live: in a paragraph
   where backticks do not pair up on a line, after a tag, a backslash, an unusual link or a URL that
   runs into a backtick, and in the rest of the file after a fence whose opening or closing mark is
-  not plain, such as one that is indented by more than three spaces, stands in a list item's first
+  not plain, such as one that is indented by more than three spaces, has a `|` after it, stands in a list item's first
   line or a quote, or follows such a paragraph without a blank line.
 
 A comment is always reported as `<!--`, also in code. `script`, `style`, `iframe`, `object`,

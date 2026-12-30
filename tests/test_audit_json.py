@@ -221,6 +221,11 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(finding("<!-- line 2")["severity"], "high")
         self.assertEqual(finding("html line 2")["message"],
                          "r adds HTML a reader can see, or HTML shown as code, to a.md at line 2")
+        self.assertEqual(finding("<script uncovered line 2")["severity"], "high")
+        self.assertEqual(finding("<img external uncovered line 2")["severity"], "medium")
+        self.assertEqual(finding("<script uncovered line 2")["message"],
+                         "r may make an <script> tag in a.md at line 2 live: it was shown as code, "
+                         "and the lines around it changed")
         self.assertEqual(finding("html line 2")["evidence"]["line"], 2)
 
     def test_line_only_for_hidden(self):

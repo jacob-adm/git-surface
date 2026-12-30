@@ -5,6 +5,7 @@ Nothing here runs git. docs/classes.md lists every rule below in prose; keep the
 """
 
 import bisect
+import collections
 import json
 import re
 
@@ -498,11 +499,14 @@ _HIDING = re.compile(
     rb"""display['"]?\s*:\s*['"]?none|visibility['"]?\s*:\s*['"]?hidden"""
     rb"""|(?<![-\w])(?:max-)?(?:opacity|width|height)['"]?\s*[:=]\s*[{'"]*\s*0+(?:\.0*)?(?![.\d])"""
     # A style or type that cannot be read here: a variable, an entity, an escape, a comment.
-    rb"""|\sstyle\s*=\s*\{\s*[^{\s]|\stype\s*=\s*\{|\{\s*\.\.\."""
-    rb"""|\s(?:style|type)\s*=\s*(?:"[^"]*(?:[&\\]|/\*)|'[^']*(?:[&\\]|/\*)|[^\s"'>]*[&\\])""", re.I)
+    rb"""|(?<![-\w:])(?:style\s*=\s*\{\s*[^{\s]|type\s*=\s*\{)|\{\s*\.\.\."""
+    rb"""|(?<![-\w:])(?:style|type)\s*=\s*(?:"[^"]*(?:[&\\]|/\*)|'[^']*(?:[&\\]|/\*)|[^\s"'>]*[&\\])""", re.I)
 # An address on another server, or one written so that it cannot be read here.
 _REMOTE = re.compile(rb"""(?:\A|[\s"'=,{`(])(?:[a-z][a-z0-9+.-]*:)?//"""
                      rb"""|\\|&(?:#|sol|bsol|colon|tab|newline)""", re.I)
+
+
+_XMLNS = re.compile(rb"""xmlns(?::\w+)?\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
 
 
 def _shown_kind(kind, rest):
@@ -523,35 +527,48 @@ def _shown_kind(kind, rest):
             for name, value in attrs):
         return kind
     if any(_REMOTE.search(value) for name, value in attrs
-           if name in (b"src", b"srcset", b"href", b"xlink:href", b"style")):
+           if name in (b"src", b"srcset", b"href", b"xlink:href", b"style")) or (
+               # The value of an MDX expression is not split into attributes.
+               b"{" in end.group(0) and _REMOTE.search(_XMLNS.sub(b"", end.group(0)))):
         return kind + " external"
     return ORDINARY
 
 
 def uncovered_findings(old, new, added):
-    """Return {kind: line} for tags on unchanged lines that were code and may now be live.
+    """Return {kind + " uncovered": line} for tags on unchanged lines that were code and are now live.
 
     A change to the lines around a tag, such as removing a fence, can do that. OLD and NEW are
-    the whole file before and after, bytes; ADDED is the set of new line numbers.
+    the whole file before and after, bytes; ADDED is the set of new line numbers. Where the new
+    file cannot be read with certainty, a tag is reported only if the change removed a fence line
+    or added an odd number of them: adding a whole block above old code is ordinary.
     """
     if not HTML.search(new):
         return {}
 
-    def live(text):
-        shown = _markdown_code(text)
+    def tags(text, shown):
         for number, line in enumerate(text.split(b"\n"), 1):
-            tags = [m for m in HTML.finditer(line) if m.group(1)]
-            if tags:
+            starts = [m.start() for m in HTML.finditer(line) if m.group(1)]
+            if starts:
                 spans = shown.get(number, ())
-                yield number, line, tuple(_covered(spans, m.start(), len(line)) for m in tags)
+                yield number, line, tuple(_covered(spans, at, len(line)) for at in starts)
+
+    def fences(text):
+        return collections.Counter(line.strip() for line in text.split(b"\n")
+                                   if _FENCE_LIKE.match(line))
 
     before = {}
-    for _, line, covered in live(old):
+    for _, line, covered in tags(old, _markdown_code(old)):
         before.setdefault(line, set()).add(covered)
-    lines = [(number, line) for number, line, covered in live(new)
+    live = set()
+    lines = [(number, line) for number, line, covered in tags(new, _markdown_code(new, live))
              if number not in added and line in before and covered not in before[line]
              and not all(covered)]
-    return {kind: number for kind, number in hidden_findings(b"x.md", lines, lambda: new).items()
+    if any(number not in live for number, _ in lines):
+        was, now = fences(old), fences(new)
+        if not was - now and (sum(now.values()) - sum(was.values())) % 2 == 0:
+            lines = [(number, line) for number, line in lines if number in live]
+    return {kind + " uncovered": number
+            for kind, number in hidden_findings(b"x.md", lines, lambda: new).items()
             if kind.startswith("<") and kind != "<!--"}
 
 
@@ -564,7 +581,7 @@ def _covered(spans, start, length):
 _FENCE = re.compile(rb"\A( {0,3})(`{3,}|~{3,})(.*)\Z", re.S)
 # Anything that may open or close a fence, also in a list or a quote.
 _FENCE_LIKE = re.compile(rb"\A(?:[\s>*+-]|[0-9]+[.)])*(?:~~~|`{3,}[^`]*\Z)")
-_BLOCK_START = re.compile(rb"\s*(?:```|~~~|<)")
+_BLOCK_START = re.compile(rb"```|~~~|<")
 _HTML_START = re.compile(rb"\A\s*<[A-Za-z/!?]")
 # HTML blocks that a blank line does not end; the second also in a list or a quote.
 _RAW_START = re.compile(rb"\A {0,3}<(?:(script|pre|style|textarea)(?![A-Za-z0-9-])|!--)", re.I)
@@ -573,12 +590,14 @@ _OTHER_RAW = re.compile(rb"\A(?:[\s>*+-]|[0-9]+[.)])*<(?:\?|!|(?:script|pre|styl
 # Backticks, and what can make a later backtick mean something else: a backslash, a tag or
 # autolink, a link whose address does not plainly end before the next backtick, and a bare URL
 # that runs into one.
+# From the "<" of such a block, when it also ends on its line.
+_CLOSED = re.compile(rb"<(?:!--.*-->|[a-z].*</(?:script|pre|style|textarea)>)", re.I | re.S)
 _TICKS_OR_TAG = re.compile(rb"""`+|\\|<(?=[A-Za-z/!?])|\]:|\]\((?![^`()<"'\\]{0,500}\))"""
                            rb"""|(?:://|www\.)(?=[^\s<`]{0,300}`|[^\s<`]{301})""", re.I)
 _BOM = b"\xef\xbb\xbf"
 
 
-def _markdown_code(text):
+def _markdown_code(text, live=None):
     """Return {line number: [(start, end)]}, the parts of a Markdown file shown as code.
 
     Fenced blocks, and code spans that begin and end on one line. When it is not certain that a
@@ -588,12 +607,17 @@ def _markdown_code(text):
       backslash, an unusual link, or a span with "|", which may be two table cells;
     - to the end of the file, once it is not certain which mark opens a fence and which closes
       it: a missed opening mark would make the text after the closing one look like code.
+
+    The numbers of the lines that are certainly not in a fence, and whose code spans are certain,
+    are added to the set LIVE, if given.
     """
+    live = set() if live is None else live
+    html = False  # in a block of HTML that a blank line ends
     code = {}
     fence = None  # (indent, character, length) of the open fence
     raw = None    # what ends the open block of raw HTML
     unsure = False
-    if text.startswith(_BOM) and _BLOCK_START.match(text[3:]):
+    if text.startswith(_BOM) and _BLOCK_START.search(text.split(b"\n", 1)[0]):
         return code  # parsers differ on whether the first line opens a block
     for number, line in enumerate(text.split(b"\n"), 1):
         if b"\r" in line[:-1] or b"\f" in line or b"\v" in line:
@@ -613,31 +637,47 @@ def _markdown_code(text):
                 code[number] = [(0, len(line))]
             continue
         if blank and not raw:
-            unsure = False
+            unsure = html = False
             continue
         mark = _FENCE.match(line)
         if _FENCE_LIKE.match(line):
+            if raw or html:
+                # Not a fence in HTML, but one in MDX: live to the end of the block, then unsure.
+                for later, text_line in enumerate(text.split(b"\n")[number - 1:], number):
+                    if (raw in text_line.lower()) if raw else not text_line.strip():
+                        break
+                    live.add(later)
+                break
             if raw or unsure or not mark or b"|" in line:
                 break
             fence = (len(mark.group(1)), mark.group(2)[:1], len(mark.group(2)))
             continue
+        if raw or html:
+            live.add(number)
         if raw:
             if raw in line.lower():
                 raw, unsure = None, True
             continue
         start = _RAW_START.match(line)
-        if not start and _OTHER_RAW.match(line):
+        other = None if start else _OTHER_RAW.match(line)
+        if other and not _CLOSED.match(line, line.index(b"<")):
             break
         if start:
+            live.add(number)
             raw = b"</" + start.group(1).lower() if start.group(1) else b"-->"
             if raw in line.lower():
                 raw = None
             unsure = True
             continue
-        if unsure or _HTML_START.match(line):
+        if _HTML_START.match(line) and not unsure:
+            html = True
+            live.add(number)
+        if unsure or html:
             unsure = True
             continue
         spans, unsure = _code_spans(line)
+        if not unsure:
+            live.add(number)
         if spans:
             code[number] = spans
     return code
