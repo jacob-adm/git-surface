@@ -11,6 +11,11 @@
   is not reported. A file that a CI or hook file calls is
   reported when that file names its path (see [Classes](classes.md)); a path the call builds
   (from a variable, a `working-directory`, or relative to another directory) is not followed.
+- **Workflow changes are read line by line.** Only the kinds of change listed in
+  [Classes](classes.md) raise a workflow edit to `git-surface.ci-risk`. A changed `run:` command, a
+  new version of an action already used unpinned, a removed `if:` condition or a self-hosted runner
+  does not, and a workflow written to hide what it uses can avoid the patterns. Such an edit is
+  still reported, as `git-surface.ci`, `medium`: a gate that only warns on `medium` lets it through.
 - **Dependencies are named for `package.json`, `requirements*.txt` and `pyproject.toml`
   only.** Other manifests report that they changed, not what was added, removed or
   re-versioned. In `requirements*.txt` and the PEP 621 lists of `pyproject.toml` only `==` pins

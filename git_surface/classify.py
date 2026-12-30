@@ -192,6 +192,123 @@ def named_by(path, configs):
     return {cls: sorted(names) for cls, names in found.items()}
 
 
+# --- What a workflow or agent file change adds ------------------------------------------
+#
+# GitHub, Gitea and Forgejo workflow and action files are read line by line; this is not a YAML
+# parser. A CI file in any other format is not read, and audit.py keeps it high.
+
+WORKFLOW_DIRS = (b".github/workflows/", b".gitea/workflows/", b".forgejo/workflows/")
+YAML_SUFFIXES = (b".yml", b".yaml")
+# GitHub's own actions: whoever controls them controls the runner as well.
+PLATFORM_ACTIONS = (b"actions/", b"github/")
+
+_SECRET = re.compile(rb"\bsecrets\s*(?:[.\[)]|$)|\bsecrets[\"']?\s*:\s*[\"']?inherit\b", re.I)
+_WRITE = re.compile(rb"(?:^|:)\s*[\"']?write(?:-all)?[\"']?\s*(?:[,}#]|$)")
+# Triggers that run with the repository's token or secrets on something an outsider does.
+_TRIGGER = re.compile(rb"(?<![\w.-])(?:pull_request_target|workflow_run|issue_comment"
+                      rb"|discussion_comment)(?![\w-])"
+                      rb"|^\s*(?:-\s*)?[\"']?(?:issues|discussion)[\"']?\s*:?\s*(?:#.*)?$"
+                      rb"|^[\"']?on[\"']?\s*:.*(?<![\w.-])(?:issues|discussion)(?![\w-])")
+_USES = re.compile(rb"(?:^|[\s{,-])[\"']?uses[\"']?\s*:\s*[\"']?([^\s\"',}#]+)")
+_PINNED = re.compile(rb"@(?:[0-9a-f]{40}|[0-9a-f]{64}|sha256:[0-9a-f]{64})\Z")
+# A value this line does not show: a YAML alias, or an escape in a double-quoted string.
+_INDIRECT = re.compile(rb"(?:^|[:,\[{-])\s*\*[A-Za-z0-9_][\w-]*\s*(?:[,\]}#]|$)"
+                       rb"|\"[^\"]*\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})")
+_PERMISSIONS = re.compile(rb"^(\s*)[\"']?permissions[\"']?\s*:", re.M)
+
+
+def is_workflow(path):
+    """Return True for a workflow or action file whose changes workflow_risks can read."""
+    if not path.endswith(YAML_SUFFIXES):
+        return False
+    return (path.startswith(WORKFLOW_DIRS)
+            or _basename(path) in (b"action.yml", b"action.yaml"))
+
+
+def _yaml_lines(text):
+    """Split at LF and at CR, which YAML also reads as a line break."""
+    return re.split(rb"[\r\n]", text or b"")
+
+
+def _unpinned_actions(text):
+    """Return the names of the actions and reusable workflows used at a tag, branch or nothing.
+
+    Left out: a path in this repository (./) and the platform's own actions.
+    """
+    found = set()
+    for line in _yaml_lines(text):
+        if line.lstrip().startswith(b"#"):
+            continue
+        for ref in _USES.findall(line):
+            if not (ref.startswith((b"./",) + PLATFORM_ACTIONS) or _PINNED.search(ref)):
+                found.add(ref.split(b"@", 1)[0])
+    return found
+
+
+def _permission_keys(text):
+    """Return (True if TEXT sets permissions for the whole workflow, how often it sets any)."""
+    indents = _PERMISSIONS.findall(text)
+    return b"" in indents, len(indents)
+
+
+def workflow_risks(added, old_text, new_text):
+    """Return the detail words for what a change to a workflow or action file adds.
+
+    "+action": an action or reusable workflow not pinned to a commit, that was not used
+    unpinned before. "+indirect": a value the line does not show. "+secret": a secret.
+    "+token-default": the job's token falls back to the repository's default permissions.
+    "+trigger": a trigger outsiders can set off. "+write": a write permission.
+
+    Args:
+        added: [(new line number, line bytes)] of the file.
+        old_text: The old content (bytes), or None if the file is new.
+        new_text: The new content, bytes.
+    """
+    found = set()
+    for _, text in added:
+        for line in _yaml_lines(text):
+            # An expression in a comment inside a run: block is still expanded.
+            if line.lstrip().startswith(b"#") and b"${{" not in line:
+                continue
+            for word, pattern in (("+secret", _SECRET), ("+write", _WRITE),
+                                  ("+trigger", _TRIGGER), ("+indirect", _INDIRECT)):
+                if pattern.search(line):
+                    found.add(word)
+    if _unpinned_actions(new_text) - _unpinned_actions(old_text):
+        found.add("+action")
+    (was_top, was), (top, now) = _permission_keys(old_text or b""), _permission_keys(new_text)
+    if not top and (was_top or now < was):
+        found.add("+token-default")
+    return sorted(found)
+
+
+# Agent files that are only read as instructions. Any other agent file can run something.
+AGENT_TEXT_SUFFIXES = MARKDOWN_SUFFIXES + (b".mdc", b".txt")
+AGENT_TEXT_NAMES = {b".cursorrules", b".windsurfrules"}
+# In a command, skill or subagent file: a shell command run when it is loaded, and the header
+# keys that set hooks, MCP servers or what the agent may do without asking.
+_AGENT_COMMAND = re.compile(rb"!`|^\s*```!")
+_AGENT_TOOLS = re.compile(rb"^\s*[\"']?(?:hooks|allowed-tools|tools|mcp-?servers|permission-?mode)"
+                          rb"[\"']?\s*:", re.I)
+
+
+def is_agent_text(path):
+    """Return True for an agent file that holds instructions, not settings or code."""
+    return path.lower().endswith(AGENT_TEXT_SUFFIXES) or _basename(path) in AGENT_TEXT_NAMES
+
+
+def agent_risks(added):
+    """Return the detail words for what a change to an agent instruction file adds."""
+    found = set()
+    for _, text in added:
+        for line in _yaml_lines(text):
+            if _AGENT_COMMAND.search(line):
+                found.add("+command")
+            if _AGENT_TOOLS.search(line):
+                found.add("+tools")
+    return sorted(found)
+
+
 def became_executable(old_mode, new_mode):
     """Return True if a file's mode is executable now and was not before (or is new)."""
     return new_mode == EXEC_MODE and old_mode != EXEC_MODE

@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What a change to a workflow or agent file adds, and the rule and severity it gets."""
+
+import json
+import unittest
+
+from fixtures import Repo
+
+SHA = "a" * 40
+WORKFLOW = ".github/workflows/test.yml"
+BASE = """on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: vendor/tool@v1
+      - run: make test
+"""
+STEP = BASE + "      - run: deploy\n"
+
+
+class Base(unittest.TestCase):
+
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.cleanup)
+        self.repo.commit("init")
+
+    def change(self, path, old, new):
+        """Commit OLD on main and NEW on a branch; return [(rule, severity, detail)] for PATH."""
+        if old is not None:
+            self.repo.write(path, old)
+            self.repo.commit("old")
+        self.repo.branch("b")
+        if new is None:
+            self.repo.remove(path)
+        else:
+            self.repo.write(path, new)
+        self.repo.commit("new")
+        return self.audit(path)
+
+    def audit(self, path):
+        code, out, err = self.repo.surface("--audit-json", "main", data="b\n")
+        self.assertEqual((code, err), (1, b""))
+        found = json.loads(out)["findings"]
+        self.messages = [f["message"] for f in found]
+        return [(f["rule"], f["severity"], f["record"]["detail"])
+                for f in found if f["evidence"]["path"] == path]
+
+
+class RiskTest(Base):
+    """One generated test per entry of CASES."""
+
+
+def case(path, old, new, want):
+    def test(self):
+        self.assertEqual(self.change(path, old, new), [want])
+    return test
+
+
+def ordinary(old, new, status="M"):
+    return case(WORKFLOW, old, new, ("git-surface.ci", "medium", status))
+
+
+def risky(old, new, words, status="M"):
+    return case(WORKFLOW, old, new, ("git-surface.ci-risk", "high", status + " " + words))
+
+
+CASES = {
+    # Ordinary edits.
+    "run_command": ordinary(BASE, STEP),
+    "matrix": ordinary(BASE, BASE.replace("ubuntu-latest", "macos-latest")),
+    "platform_action": ordinary(BASE, BASE + "      - uses: actions/setup-python@v6\n"),
+    "pinned_action": ordinary(BASE, BASE + "      - uses: new/tool@%s # v1\n" % SHA),
+    "pinned_image": ordinary(BASE, BASE + "      - uses: docker://a/b@sha256:%s\n" % ("b" * 64)),
+    "local_action": ordinary(BASE, BASE + "      - uses: ./.github/actions/x\n"),
+    "bump_of_an_unpinned_action": ordinary(BASE, BASE.replace("tool@v1", "tool@v2")),
+    "comment": ordinary(BASE, BASE + "# contents: write, secrets.TOKEN, pull_request_target\n"),
+    "read_permission": ordinary(BASE, BASE.replace("  contents: read\n",
+                                                   "  contents: read\n  issues: read\n")),
+    "event_field": ordinary(BASE, STEP + "        if: github.event.workflow_run.id\n"),
+    "secret_removed": ordinary(STEP + "        env: {T: '${{ secrets.T }}'}\n", STEP),
+    "deleted": ordinary(BASE, None, "D"),
+    "new_file": ordinary(None, BASE.replace("      - uses: vendor/tool@v1\n", ""), "A"),
+    "job_permissions_removed_under_a_top_level_one": ordinary(
+        BASE + "  two:\n    permissions:\n      contents: read\n", BASE),
+    "glob_and_cron": ordinary(BASE, BASE + "  x:\n    paths: ['*.py', '**']\n"
+                                           "    cron: '0 0 * * *'\n"),
+    # Secrets.
+    "secret": risky(BASE, STEP + "        env:\n          T: ${{ secrets.T }}\n", "+secret"),
+    "secret_index": risky(BASE, STEP + "        env: {T: \"${{ secrets['T'] }}\"}\n", "+secret"),
+    "secret_case": risky(BASE, BASE + "      - run: echo ${{ SECRETS.T }}\n", "+secret"),
+    "all_secrets": risky(BASE, BASE + "      - run: echo '${{ toJSON(secrets) }}'\n", "+secret"),
+    "secrets_inherit": risky(BASE, BASE + "  call:\n    uses: ./.github/workflows/x.yml\n"
+                                          "    secrets: inherit\n", "+secret"),
+    "secret_in_a_run_comment": risky(BASE, BASE + "      - run: |\n"
+                                     "          # ${{ secrets.T }}\n", "+secret"),
+    "secret_after_a_carriage_return": risky(BASE, BASE + "# x\r      - run: ${{ secrets.T }}\n",
+                                            "+secret"),
+    # Permissions.
+    "write": risky(BASE, BASE.replace("contents: read", "contents: write"), "+write"),
+    "write_all": risky(BASE, BASE.replace("permissions:\n  contents: read",
+                                          "permissions: write-all"), "+write"),
+    "write_inline": risky(BASE, BASE.replace("permissions:\n  contents: read",
+                                             "permissions: {id-token: 'write', contents: read}"),
+                          "+write"),
+    "permissions_removed": risky(BASE, BASE.replace("permissions:\n  contents: read\n", ""),
+                                 "+token-default"),
+    # Triggers.
+    "trigger": risky(BASE, BASE.replace("on: push", "on: [push, pull_request_target]"),
+                     "+trigger"),
+    "trigger_list": risky(BASE, BASE.replace("on: push", "on:\n  - push\n  - issues"),
+                          "+trigger"),
+    "trigger_map": risky(BASE, BASE.replace("on: push", "on:\n  push:\n  issue_comment:"),
+                         "+trigger"),
+    "trigger_inline_issues": risky(BASE, BASE.replace("on: push", "on: [push, issues]"),
+                                   "+trigger"),
+    # Actions.
+    "action": risky(BASE, BASE + "      - uses: new/tool@v1\n", "+action"),
+    "action_in_flow_style": risky(BASE, BASE + "      - {uses: new/tool@main}\n", "+action"),
+    "action_short_hash": risky(BASE, BASE + "      - uses: new/tool@abc1234\n", "+action"),
+    "image_by_tag": risky(BASE, BASE + "      - uses: docker://alpine:3\n", "+action"),
+    "pin_removed": risky(BASE + "      - uses: new/tool@%s\n" % SHA,
+                         BASE + "      - uses: new/tool@v1\n", "+action"),
+    # Values the line does not show.
+    "alias": risky(BASE, STEP + "        env: *prod\n", "+indirect"),
+    "escape": risky(BASE, BASE.replace("on: push", 'on: "pull_request\\x5ftarget"'),
+                    "+indirect"),
+    "nul_byte": risky(BASE, BASE + "# \0\n", "unparsed"),
+    "several": risky(None, "on: pull_request_target\npermissions: write-all\njobs:\n  a:\n"
+                           "    steps:\n      - uses: x/y@v1\n"
+                           "        with: {t: '${{ secrets.T }}'}\n",
+                     "+action +secret +trigger +write", "A"),
+    # Other CI files.
+    "gitlab": case(".gitlab-ci.yml", "a: 1\n", "a: 2\n", ("git-surface.ci", "high", "M")),
+    "script_of_an_action": case(".github/actions/x/index.js", "a\n", "b\n",
+                                ("git-surface.ci", "high", "M")),
+    "composite_action": case(".github/actions/x/action.yml", "name: x\n",
+                             "name: x\nruns:\n  steps:\n    - uses: a/b@v1\n",
+                             ("git-surface.ci-risk", "high", "M +action")),
+    "gitea": case(".gitea/workflows/t.yml", BASE, STEP, ("git-surface.ci", "medium", "M")),
+    # Agent files.
+    "agent_text": case("AGENTS.md", "a\n", "b\n", ("git-surface.agent", "medium", "M")),
+    "agent_rules": case(".cursorrules", "a\n", "b\n", ("git-surface.agent", "medium", "M")),
+    "agent_text_deleted": case("AGENTS.md", "a\n", None, ("git-surface.agent", "medium", "D")),
+    "agent_settings": case(".claude/settings.json", "{}\n", '{"hooks": {}}\n',
+                           ("git-surface.agent-risk", "high", "M")),
+    "agent_settings_deleted": case(".claude/settings.json", "{}\n", None,
+                                   ("git-surface.agent-risk", "high", "D")),
+    "agent_mcp": case(".mcp.json", None, "{}\n", ("git-surface.agent-risk", "high", "A")),
+    "agent_script": case(".claude/hooks/x.py", None, "pass\n",
+                         ("git-surface.agent-risk", "high", "A")),
+    "agent_command": case(".claude/commands/x.md", None, "Status: !`git status`\n",
+                          ("git-surface.agent-risk", "high", "A +command")),
+    "agent_tools": case(".claude/agents/x.md", "---\nname: x\n---\n",
+                        "---\nname: x\ntools: Bash\n---\n",
+                        ("git-surface.agent-risk", "high", "M +tools")),
+}
+for _name, _case in CASES.items():
+    setattr(RiskTest, "test_" + _name, _case)
+
+
+class OtherTest(Base):
+
+    def test_a_symbolic_link_is_not_read(self):
+        # Its content is a path, which does not say what the file it names holds.
+        self.repo.branch("b")
+        self.repo.write("target", "x.txt")
+        oid = self.repo.git("rev-parse", ":target").strip().decode("ascii")
+        for path in (WORKFLOW, "AGENTS.md"):
+            self.repo.git("update-index", "--add", "--cacheinfo", "120000,%s,%s" % (oid, path))
+        self.repo.commit("links")
+        self.assertEqual(self.audit(WORKFLOW), [("git-surface.ci-risk", "high", "A unparsed")])
+        self.assertEqual(self.audit("AGENTS.md"),
+                         [("git-surface.agent-risk", "high", "A unparsed")])
+
+    def test_message_names_what_was_added(self):
+        self.change(WORKFLOW, BASE, STEP + "        env: {T: '${{ secrets.T }}'}\n"
+                    "      - uses: new/tool@v1\n")
+        self.assertEqual(self.messages, [
+            "b modifies CI file .github/workflows/test.yml, adding an action not pinned to a "
+            "commit and a secret"])
+
+
+if __name__ == "__main__":
+    unittest.main()

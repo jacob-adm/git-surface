@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """--audit-json: one audit result object (format audit-result/1) for a git surface run.
 
-Each finding keeps the --json record unchanged under "record" and adds a rule id, a fixed
-severity for its class, a one-sentence message and the evidence a reader needs to check it.
+Each finding keeps the --json record unchanged under "record" and adds a rule id, a severity
+that follows its class and detail, a one-sentence message and the evidence a reader needs to check it.
 """
 
 import re
 
 from . import __version__
-from .classify import path_classes
+from .classify import is_agent_text, is_workflow, path_classes
 
 FORMAT = "audit-result/1"
 
-# Fixed per class; see docs/commands.md. Nothing here depends on what the change contains,
-# except a file named in a CI or hook file: see named_severity.
+# Per class; see docs/commands.md. Two exceptions: a file named in a CI or hook file (see
+# named_severity) and a change to a workflow or agent file (see risk).
 SEVERITY = {
     "agent": "high", "ci": "high", "hidden": "high", "hook": "high", "install": "high",
     "deps": "medium", "exec": "medium", "repo": "medium",
@@ -26,6 +26,18 @@ NOUN = {
 }
 
 VERB = {"A": "adds", "M": "modifies", "D": "deletes", "T": "changes the type of"}
+
+# What the detail words of a workflow or agent file say was added.
+ADDS = {
+    "+action": "an action not pinned to a commit",
+    "+command": "a command that runs when the file is loaded",
+    "+indirect": "a YAML alias or escape that hides a value",
+    "+secret": "a secret",
+    "+token-default": "a fallback to the default token permissions",
+    "+tools": "hooks, MCP servers or tool permissions",
+    "+trigger": "a trigger outsiders can set off",
+    "+write": "a write permission",
+}
 
 _HIDDEN = re.compile(r"\A(.+) line ([1-9][0-9]*)\Z")
 
@@ -66,6 +78,9 @@ def message(ref, cls, detail, path):
     text = "%s %s %s %s" % (ref, verb, NOUN.get(cls, cls + " file"), path)
     if rest == "+x":
         return text + " and makes it executable"
+    words = rest.split(" ")
+    if cls in ("ci", "agent") and all(word in ADDS for word in words):
+        return text + ", adding " + " and ".join(ADDS[word] for word in words)
     if rest:
         return text + (": " if cls == "deps" else " (") + rest + ("" if cls == "deps" else ")")
     return text
@@ -93,6 +108,23 @@ def named_severity(path):
     return "high"
 
 
+def risk(row):
+    """Return (rule suffix, severity) for a ci or agent record, or None for any other.
+
+    A workflow or instruction file that was read and adds nothing listed in ADDS is medium.
+    One that adds something, an agent file that is not instruction text, and a file that could
+    not be read are high under a rule of their own, so a gate can warn on the first kind only.
+    A CI file in a format that is not read stays high under the class's own rule.
+    """
+    cls, words = row["class"], row["detail"].split(" ")[1:]
+    if cls not in ("ci", "agent") or words[:1] == ["named-in"]:
+        return None
+    path = row["path"].encode("utf-8", "surrogateescape")
+    if words or (cls == "agent" and not is_agent_text(path)):
+        return "-risk", "high"
+    return "", "medium" if cls == "agent" or is_workflow(path) else "high"
+
+
 def finding(row, commit):
     """Return the audit finding for one --json record; COMMIT is the ref's tip commit id."""
     evidence = {"path": row["path"], "ref": row["ref"], "commit": commit}
@@ -102,8 +134,12 @@ def finding(row, commit):
         if match:
             evidence["line"] = int(match.group(2))
             severity = HIDDEN_SEVERITY.get(match.group(1))
+    suffix = ""
+    judged = risk(row)
+    if judged:
+        suffix, severity = judged
     return {
-        "rule": "git-surface." + row["class"],
+        "rule": "git-surface." + row["class"] + suffix,
         "severity": severity or (named_severity(row["path"]) if row["detail"].partition(" ")[2]
                                  .startswith("named-in ") else SEVERITY.get(row["class"], "high")),
         "message": message(row["ref"], row["class"], row["detail"], row["path"]),

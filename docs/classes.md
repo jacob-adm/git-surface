@@ -14,7 +14,26 @@ the repository root; "anywhere" means the file name in any directory.
   `cloudbuild.yaml`, `cloudbuild.yml`, `action.yml`, `action.yaml`.
 - Anywhere: `Jenkinsfile`.
 
-Detail: the status letter.
+Detail: the status letter, then, for a GitHub, Gitea or Forgejo workflow (`.yml` or `.yaml` under
+their `workflows/` directory) or an `action.yml` or `action.yaml`, one word for each kind of thing
+the change adds, for example `M +secret +write`:
+
+- `+action`: an action, reusable workflow or `docker://` image that is not pinned to a full commit
+  id or digest, and that the old version did not already use unpinned. A path in the repository
+  (`./`) and the platform's own `actions/` and `github/` actions are left out;
+- `+indirect`: a value the line does not show, a YAML alias (`*name`) or an escape such as `\x5f`
+  in a double-quoted string;
+- `+secret`: a use of the `secrets` context, or `secrets: inherit`;
+- `+token-default`: `permissions` removed, so that a job's token falls back to the repository's
+  default permissions;
+- `+trigger`: `pull_request_target`, `workflow_run`, `issue_comment`, `discussion_comment`, `issues`
+  or `discussion`, which run with the repository's token on something an outsider does;
+- `+write`: a permission set to `write`, or `write-all`.
+
+All but `+action` and `+token-default` are read from the added lines, so a line that already held a
+secret and is edited or moved counts. The file is read line by line, not parsed as YAML. A symbolic
+link, a change of type or a binary file is `unparsed`, for example `A unparsed`. No word means none
+of these was found, not that the change is harmless: a changed `run:` command is not named.
 
 ## hook: what a git hook manager runs on a developer's machine
 
@@ -46,7 +65,15 @@ read on 23 December 2026. In the 30 newest merged pull requests of each of 100 p
 depth, `AGENTS.override.md` and the `opencode` files) give 17 pull requests an extra `agent` record;
 12 of them had none before.
 
-Detail: the status letter.
+Detail: the status letter, then, for instruction text (`.md`, `.markdown`, `.mdx`, `.mdc`, `.txt`,
+`.cursorrules`, `.windsurfrules`), one word for each kind of thing an added line holds:
+
+- `+command`: a shell command the agent runs when it loads the file (`` !`command` `` or a
+  ```` ```! ```` block);
+- `+tools`: a header key that sets hooks, MCP servers or tool permissions (`hooks`,
+  `allowed-tools`, `tools`, `mcpServers`, `permissionMode`).
+
+A symbolic link, a change of type or a binary file is `unparsed`.
 
 ## repo: what git fetches or runs, and who reviews
 
