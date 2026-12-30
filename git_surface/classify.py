@@ -583,6 +583,14 @@ _FENCE = re.compile(rb"\A( {0,3})(`{3,}|~{3,})(.*)\Z", re.S)
 _FENCE_LIKE = re.compile(rb"\A(?:[\s>*+-]|[0-9]+[.)])*(?:~~~|`{3,}[^`]*\Z)")
 _BLOCK_START = re.compile(rb"```|~~~|<")
 _HTML_START = re.compile(rb"\A\s*<[A-Za-z/!?]")
+# HTML blocks that a blank line ends: these tags, or any tag alone on its line. A line that only
+# begins with another tag is a paragraph.
+_HTML_BLOCK = re.compile(
+    rb"\A\s*</?(?:(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup"
+    rb"|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]"
+    rb"|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option"
+    rb"|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|\Z)"
+    rb"|[a-z][^<>]*>\s*\Z)", re.I)
 # HTML blocks that a blank line does not end; the second also in a list or a quote.
 _RAW_START = re.compile(rb"\A {0,3}<(?:(script|pre|style|textarea)(?![A-Za-z0-9-])|!--)", re.I)
 _OTHER_RAW = re.compile(rb"\A(?:[\s>*+-]|[0-9]+[.)])*<(?:\?|!|(?:script|pre|style|textarea)"
@@ -608,11 +616,13 @@ def _markdown_code(text, live=None):
     - to the end of the file, once it is not certain which mark opens a fence and which closes
       it: a missed opening mark would make the text after the closing one look like code.
 
-    The numbers of the lines that are certainly not in a fence, and whose code spans are certain,
-    are added to the set LIVE, if given.
+    The numbers of the lines that are certainly not in a fence, and whose first tag is certainly
+    not in a code span, are added to the set LIVE, if given.
     """
     live = set() if live is None else live
     html = False  # in a block of HTML that a blank line ends
+    known = None  # the code found before it was no longer certain what is code
+    ticks = False  # after a backtick in this paragraph that may open a code span
     code = {}
     fence = None  # (indent, character, length) of the open fence
     raw = None    # what ends the open block of raw HTML
@@ -637,18 +647,15 @@ def _markdown_code(text, live=None):
                 code[number] = [(0, len(line))]
             continue
         if blank and not raw:
-            unsure = html = False
+            unsure = html = ticks = False
             continue
         mark = _FENCE.match(line)
-        if _FENCE_LIKE.match(line):
-            if raw or html:
-                # Not a fence in HTML, but one in MDX: live to the end of the block, then unsure.
-                for later, text_line in enumerate(text.split(b"\n")[number - 1:], number):
-                    if (raw in text_line.lower()) if raw else not text_line.strip():
-                        break
-                    live.add(later)
-                break
-            if raw or unsure or not mark or b"|" in line:
+        if (raw or html) and _FENCE_LIKE.match(line):
+            # Text in a block of HTML, but a fence in MDX: read on only for LIVE.
+            if known is None:
+                known, code = code, {}
+        elif _FENCE_LIKE.match(line):
+            if unsure or not mark or b"|" in line:
                 break
             fence = (len(mark.group(1)), mark.group(2)[:1], len(mark.group(2)))
             continue
@@ -661,6 +668,8 @@ def _markdown_code(text, live=None):
         start = _RAW_START.match(line)
         other = None if start else _OTHER_RAW.match(line)
         if other and not _CLOSED.match(line, line.index(b"<")):
+            if not ticks:
+                live.add(number)
             break
         if start:
             live.add(number)
@@ -669,18 +678,21 @@ def _markdown_code(text, live=None):
                 raw = None
             unsure = True
             continue
-        if _HTML_START.match(line) and not unsure:
+        if not unsure and _HTML_BLOCK.match(line):
             html = True
             live.add(number)
-        if unsure or html:
-            unsure = True
-            continue
-        spans, unsure = _code_spans(line)
-        if not unsure:
-            live.add(number)
+        if unsure or _HTML_START.match(line):
+            spans, unsure = [], True
+        else:
+            spans, unsure = _code_spans(line)
+        if not ticks:
+            tag, tick = HTML.search(line), line.find(b"`")
+            if not unsure or tick < 0 or (tag and tag.start() < tick):
+                live.add(number)
+            ticks = unsure and tick >= 0
         if spans:
             code[number] = spans
-    return code
+    return code if known is None else known
 
 
 def _code_spans(line):

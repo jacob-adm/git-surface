@@ -110,6 +110,25 @@ class Code(unittest.TestCase):
         self.assertEqual(classify.uncovered_findings(old, b"b\n\n" + old, {1, 2}), {})
         self.assertEqual(classify.uncovered_findings(b"<script>\n", b"x\n<script>\n", {1}), {})
 
+    def test_code_block_split_around_a_tag(self):
+        """Plain fences on both sides of the line: none removed, an even number added."""
+        for line in (b"Paste <script>alert(1)</script> here\n", b"- <script>x</script>\n",
+                     b"a <b>b</b> <script>\n", b"<script>\n", b"see <form> or `x\n"):
+            with self.subTest(line=line):
+                old = b"```html\na\n" + line + b"b\n```\n"
+                new = b"```html\na\n```\n\n" + line + b"\n```html\nb\n```\n"
+                found = classify.uncovered_findings(old, new, {3, 4, 6, 7})
+                self.assertEqual(list(found.values()), [5])
+        old = b"```\na\n<script>\nb\n```\n"
+        new = b"```\na\n```\ntext <i>x</i>\n<script>\n```\nb\n```\n"
+        self.assertEqual(classify.uncovered_findings(old, new, {3, 4, 6}), {"<script uncovered": 5})
+
+    def test_code_made_live_by_html_above_or_a_moved_fence(self):
+        for old, new, added in ((b"```\n\n<script>\n", b"<div>\n```\n\n<script>\n", {1}),
+                                (b"```\n- <script>\nx\n", b"- <script>\nx\n```\n", {3})):
+            with self.subTest(new=new):
+                self.assertEqual(list(classify.uncovered_findings(old, new, added)), ["<script uncovered"])
+
     def test_ordinary_additions_above_old_code_report_nothing(self):
         old = "# t\n\n```html\n<script>\n```\n\nUse `<iframe>` too.\n"
         for above in ("1. a\n\n    ```\n    x\n    ```\n\n", "> ```sh\n> x\n> ```\n\n", "- ```sh\n  x\n  ```\n\n",
@@ -119,7 +138,8 @@ class Code(unittest.TestCase):
                 added = set(range(1, above.count("\n") + 1))
                 self.assertEqual(classify.uncovered_findings(
                     old.encode(), (above + old).encode(), added), {})
-        for line in ("Run it:<br>\n", "In C:\\tmp run:\n", "a <!-- x -->\n"):
+        for line in ("Run it:<br>\n", "In C:\\tmp run:\n", "a <!-- x -->\n", "<b>Example</b>:\n",
+                     '<a href="x">Example</a>\n', "<kbd>x</kbd> then `y`\n"):
             with self.subTest(line=line):
                 self.assertEqual(classify.uncovered_findings(
                     old.encode(), old.replace("```html", line + "```html").encode(), {3}), {})

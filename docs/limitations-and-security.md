@@ -31,7 +31,8 @@
   [Classes](classes.md). HTML entities, Markdown link titles, white-on-white styling and
   homoglyphs (look-alike letters) are not checked.
 - **Added lines only**, but for a tag that was code and is now live ([Classes](classes.md)). A
-  branch that does that with whole code blocks in an unusual layout can go unreported.
+  branch that does that with whole code blocks in an unusual layout, or below a backtick without
+  its pair in the same paragraph, can go unreported.
   Content that was already on BASE is not reported, even if a branch
   moves it. A deleted file has no added lines, but its path rules still apply (a deleted
   workflow is reported).
