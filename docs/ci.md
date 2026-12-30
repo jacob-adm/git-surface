@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: python -m pip install git-surface==0.9.0
+      - run: python -m pip install git-surface==0.10.0
       - name: Report changes to what runs or is trusted
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -53,7 +53,7 @@ repos:
       - id: git-surface
         name: git-surface
         language: python
-        additional_dependencies: [git-surface==0.9.0]
+        additional_dependencies: [git-surface==0.10.0]
         stages: [pre-push]
         pass_filenames: false
         always_run: true
@@ -62,11 +62,11 @@ repos:
 
 ## Tested
 
-Tested on 24 December 2026 with git-surface 0.9.0: the two `run` steps of the workflow, copied
+Tested on 30 December 2026 with git-surface 0.10.0: the two `run` steps of the workflow, copied
 from this page, in a Linux container with Python 3.13, on a branch for each change. The complete
 workflow was last run on GitHub on 28 November 2026, with git-surface 0.5.0 and the same results
 for every row but the `.start` file, the agent files, the hidden character and the npm script, which
-were added to this table later.
+were added to this table later, and the `+secret +trigger` words, which 0.10.0 added.
 
 | Change | Check |
 | --- | --- |
@@ -76,7 +76,7 @@ were added to this table later.
 | Adds a Python file with a text-direction character in a comment and, after the first 8,000 bytes, a NUL byte | Fails: `hidden U+202E line 1301 late.py` |
 | Adds a `dependencies` script to `package.json`, which `npm install` runs | Fails: `install M scripts.dependencies package.json` and `deps M package.json` |
 | Edits `README.md` | Passes |
-| Adds a workflow (two branches) | Fails: `ci A .github/workflows/lint.yml` and `ci A .github/workflows/greet.yml` |
+| Adds a workflow (two branches; the second runs on `pull_request_target` and uses a secret) | Fails: `ci A .github/workflows/lint.yml` and `ci A +secret +trigger .github/workflows/greet.yml` |
 | Upgrades a package in `package.json` and `package-lock.json` | Fails: `deps M ms 2.1.2->2.1.3` on `package.json`, `deps M package-lock.json`, and `ci M named-in .github/workflows/release-drift.yml`, because the release-drift workflow names the lockfile |
 
 With pre-commit 4.7.0, the pre-push hook stopped a push of the `.pth` commit, of the `.start`
