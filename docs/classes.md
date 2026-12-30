@@ -175,7 +175,9 @@ Detail: the status letter, then ` +x` if the file became executable, for example
 
 ## hidden: content a human reader may not see
 
-Only lines the branch adds are checked; a removed line is never reported. A file is treated as
+Only lines the branch adds are checked; a removed line is never reported. There is one exception: a
+tag on an unchanged line of a Markdown file that was shown as code and may now be live, because the
+branch changed the lines around it, for example by removing a fence. A file is treated as
 binary and not checked when, as git decides, the first 8000 bytes of its new version hold a NUL
 byte; a NUL byte further on does not stop the checks.
 
@@ -219,14 +221,16 @@ that has any:
 - an image in the repository, as above;
 - `picture`, `source`, `svg`, `input` and `details`, and their closing tags. Such a tag keeps its
   own record, for example `<svg`, when it is hidden (as an `<img>` can be, or `type="hidden"`),
-  has an `on...` attribute, has a style or attributes that cannot be read there (an entity, a
-  variable or `{...props}`), or is not closed on its line within 2,000 bytes. A `source` from
-  another server is `<source external`;
+  has an `on...` attribute, has a style, type or attributes that cannot be read there (an entity, a
+  variable, `{...props}` or a `>` inside braces), or is not closed on its line within 2,000 bytes.
+  One whose `src`, `srcset`, `href` or `style` names another server is reported as `external`, for
+  example `<source external`;
 - any listed tag shown as code: in a fenced block, or in a code span that begins and ends on one
   line. When it is not certain that text is code, its tags are reported as live: in a paragraph
-  where backticks do not pair up on a line, after a tag, a backslash or an unusual link, and in the
-  rest of the file after a fence that is indented by more than three spaces, stands in a list item's
-  first line or a quote, or follows such a paragraph without a blank line.
+  where backticks do not pair up on a line, after a tag, a backslash, an unusual link or a URL that
+  runs into a backtick, and in the rest of the file after a fence whose opening or closing mark is
+  not plain, such as one that is indented by more than three spaces, stands in a list item's first
+  line or a quote, or follows such a paragraph without a blank line.
 
 A comment is always reported as `<!--`, also in code. `script`, `style`, `iframe`, `object`,
 `embed`, `link`, `meta`, `base` and `form` outside code are always reported by name.

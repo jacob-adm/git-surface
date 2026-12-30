@@ -34,6 +34,9 @@ class Visible(unittest.TestCase):
                     '<svg width="0">', "<svg height={0}>", '<svg opacity="0">', '<svg style="max-height:0">',
                     '<input type="hidden" value="x">', "<input TYPE=text type=hidden>",
                     '<svg onload="x()">', '<details ontoggle="x()">', '<svg title=">" hidden>',
+                    '<svg height="0.0">', '<svg style="opacity: 0.0">', '<input type="hid&#100;en">',
+                    '<svg style="display:/**/none">', '<input type={"hidden"}>', "<input type={`hidden`}>",
+                    '<input value={a => b} type="hidden">', "<svg a={()=>1} onClick={x}>",
                     "<svg", '<svg title="', "<svg " + "a " * 1100 + ">"):
             with self.subTest(tag=tag[:60]):
                 name = "<" + tag[1:].split()[0]
@@ -47,6 +50,13 @@ class Visible(unittest.TestCase):
         for url in ("https://e.example/x.png", "//e.example/x.png", "a.png, https://e.example/x 2x"):
             with self.subTest(url=url):
                 self.assertEqual(kinds('<source srcset="%s">' % url), {"<source external": 1})
+
+    def test_other_tags_from_another_server(self):
+        for tag in ('<input type="image" src="https://e.example/p.gif">', '<source srcset="&#47;&#47;e.example/p">',
+                    '<svg style="background:url(https://e.example/p)">', '<source srcset="/\\e.example/p">'):
+            with self.subTest(tag=tag):
+                self.assertEqual(kinds(tag), {tag.split()[0] + " external": 1})
+        self.assertEqual(kinds('<svg xmlns="http://www.w3.org/2000/svg" opacity="0.5">'), {"html": 1})
 
     def test_active_tags_and_comments_keep_their_name(self):
         for name in ("script", "style", "iframe", "object", "embed", "link", "meta", "base", "form"):
@@ -73,10 +83,25 @@ class Code(unittest.TestCase):
                      "- a\n\n  ```\n<script>", "- ```\n\n  x\n  ```\n  <script>",
                      "> ```\n> a\n> ```\n<script>", "a `b\n```\nx\n\ny\n```\n<script>",
                      "- a\n\n    ```\n  ```\n  <script>\n", "- a\n\n  ```\n```\n```\n<script>",
-                     "<pre>\n\n```\n</pre>\n<script>", "- <!--\n\n  ```<script>```", "<?\n\n```\n?>\n<script>",
-                     "`\r\r<script> `", "  ```\ncode\n\n```\n<script>"):
+                     "<pre>\n\n```\n</pre>\n<script>", "    <pre>\n\n<!--</pre>\n\n```\n1. a\n\n<script>",
+                     "- <!--\n\n  ```<script>```", "<?\n\n```\n?>\n<script>",
+                     "`\r\r<script> `", "1. a\n\n   ```\n   x\n    ```\n\n   <script>",
+                     "- a\n\n  ~~~\n  x\n     ~~~\n\n  <script>", "https://a.example/`<script>`",
+                     "www.a.example/`<script>`", "```\nx\n```\f\ny\n```\n<script>",
+                     "<div>\n\f\n```\n<script>\n```", "\ufeff```\nx\n\ny\n```\n<script>", "  ```\ncode\n\n```\n<script>"):
             with self.subTest(text=text):
                 self.assertIn("<script", kinds(text))
+
+    def test_code_made_live_by_a_change_around_it(self):
+        old = b"a\n\n```\n<script>\n<details>\n<!-- x -->\n```\n"
+        for new, added in ((b"a\n\n<script>\n<details>\n<!-- x -->\n", set()),
+                           (b"a\n\n```\n```\n<script>\n<details>\n<!-- x -->\n```\n", {4}),
+                           (b"<b>\n```\n<script>\n<details>\n<!-- x -->\n```\n", {1})):
+            with self.subTest(new=new):
+                found = classify.uncovered_findings(old, new, added)
+                self.assertEqual(list(found), ["<script"])
+        self.assertEqual(classify.uncovered_findings(old, b"b\n\n" + old, {1, 2}), {})
+        self.assertEqual(classify.uncovered_findings(b"<script>\n", b"x\n<script>\n", {1}), {})
 
     def test_comment_in_code_is_still_reported(self):
         self.assertEqual(kinds("```\n<!-- x -->\n```"), {"<!--": 2})
@@ -111,13 +136,15 @@ class AuditJson(unittest.TestCase):
             git("init", "-q", "-b", "main")
             # The fence opens on a line the branch does not add.
             write("fence.md", "```\nold\n```\n")
-            git("add", "fence.md")
+            write("open.md", "```\n<script>\n```\n")
+            git("add", "fence.md", "open.md")
             git("commit", "-q", "-m", "base")
             git("checkout", "-q", "-b", "b")
             write("fence.md", "```\nold\n<script>\n```\n")
             write("guide.md", '<details>\n</details>\n<img src="a.png">\n\n`<script>`\n')
             write("bad.md", "<!-- x -->\n<script>\n\u200b\n<details hidden>\n")
-            git("add", "fence.md", "guide.md", "bad.md")
+            write("open.md", "<script>\n")
+            git("add", "fence.md", "guide.md", "bad.md", "open.md")
             git("commit", "-q", "-m", "change")
             out = subprocess.run([sys.executable, "-m", "git_surface", "--audit-json", "main"], cwd=repo,
                                  env=env, input=b"b\n", stdout=subprocess.PIPE).stdout
@@ -126,7 +153,8 @@ class AuditJson(unittest.TestCase):
         self.assertEqual(found, [
             ("bad.md", "<!-- line 1", "high"), ("bad.md", "<details line 4", "high"),
             ("bad.md", "<script line 2", "high"), ("bad.md", "U+200B line 3", "high"),
-            ("fence.md", "html line 3", "low"), ("guide.md", "html line 1", "low")])
+            ("fence.md", "html line 3", "low"), ("guide.md", "html line 1", "low"),
+            ("open.md", "<script line 1", "high")])
 
 
 if __name__ == "__main__":

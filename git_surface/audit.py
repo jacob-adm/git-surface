@@ -43,15 +43,17 @@ _HIDDEN = re.compile(r"\A(.+) line ([1-9][0-9]*)\Z")
 
 
 # Hidden kinds with their own severity; every other hidden kind is high.
-HIDDEN_SEVERITY = {"<img external": "medium", "<source external": "medium", ORDINARY: "low"}
+HIDDEN_SEVERITY = {ORDINARY: "low"}
+HIDDEN_SEVERITY.update((tag + " external", "medium") for tag in (
+    "<details", "<img", "<input", "<picture", "<source", "<svg"))
 
 
 def _what(found):
     """Name a hidden-content kind as reported in the detail, e.g. "<img" or "U+202E"."""
     if found == "<img external":
         return "an <img> tag showing an image from another server"
-    if found == "<source external":
-        return "a <source> tag showing an image from another server"
+    if found.endswith(" external"):
+        return "an <%s> tag showing something from another server" % found[1:-9]
     if found == ORDINARY:
         return "HTML a reader can see, or HTML shown as code,"
     if found == "<!--":
