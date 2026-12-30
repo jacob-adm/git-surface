@@ -202,8 +202,10 @@ YAML_SUFFIXES = (b".yml", b".yaml")
 # GitHub's own actions: whoever controls them controls the runner as well.
 PLATFORM_ACTIONS = (b"actions/", b"github/")
 
-# An expression, over several lines or not closed; and the secrets context in one.
-_EXPRESSION = re.compile(rb"\$\{\{.*?(?:\}\}|\Z)", re.S)
+# An expression, over several lines or not closed, up to a "}}" that is not in a string (whose
+# quotes are doubled inside a single-quoted YAML value); and the secrets context in one.
+_EXPRESSION = re.compile(rb"\$\{\{(?:[^'}$]|''[^'\n]*''|'[^'\n]*'|'|\}(?!\})|\$(?!\{\{))*")
+_STRING = re.compile(rb"'[^'\n]*'")
 _SECRETS = re.compile(rb"(?<![\w.-])secrets(?![\w-])", re.I)
 _INHERIT = re.compile(rb"(?:^|\bsecrets[\"']?\s*:)\s*[\"']?inherit[\"']?\s*(?:[,}#]|$)")
 _WRITE = re.compile(rb"(?:^|:)\s*[\"']?write(?:-all)?[\"']?\s*(?:[,}#]|$)")
@@ -213,8 +215,10 @@ _TRIGGER = re.compile(rb"(?<![\w.-])(?:pull_request_target|workflow_run|issue_co
                       # Also the names of permissions (issues: read), so only as a list item or
                       # as a key with nothing or a mapping after it.
                       rb"|(?:^|[\[,{])\s*(?:-\s*)?[\"']?(?:issues|discussion)[\"']?\s*"
-                      rb"(?:[,\]}]|:\s*\{|:?\s*(?:#.*)?$)"
+                      rb"(?:[,\]}]|:\s*\{|(?::\s*)?(?:#.*)?$)"
                       rb"|^[\"']?on[\"']?\s*:.*(?<![\w.-])(?:issues|discussion)(?![\w-])")
+# Where an event's name is compared with, not listened to.
+_CONDITION = re.compile(rb"^\s*(?:-\s+)*if\s*:.*|\$\{\{(?:(?!\}\}|\$\{\{).)*\}\}")
 _USES = re.compile(rb"(?:^|[\s{,-])[\"']?uses[\"']?\s*:\s*[\"']?([^\s\"',}#]+)")
 _PINNED = re.compile(rb"@(?:[0-9a-f]{40}|[0-9a-f]{64}|sha256:[0-9a-f]{64})\Z")
 # A value this line does not show: a YAML alias, or an escape in a double-quoted string. In a
@@ -225,7 +229,7 @@ _PLAIN_VALUE = re.compile(rb"^\s*(?:-\s+)*[\w.-]+\s*:\s+[^\s\"'\[{!&*|>]")
 _PERMISSIONS = re.compile(rb"^[ \t]*[\"']?permissions[\"']?[ \t]*:")
 _JOBS = re.compile(rb"^[\"']?jobs[\"']?[ \t]*:")
 # "run: |" and the like: the deeper lines that follow are text, not YAML.
-_BLOCK = re.compile(rb"^([ \t]*(?:-[ \t]+)*)([\"']?[\w.-]+[\"']?[ \t]*:[ \t]*)?"
+_BLOCK = re.compile(rb"^([ \t]*(?:-[ \t]+)*)((?:\"[^\"]*\"|'[^']*'|[\w.-]+)[ \t]*:[ \t]*)?"
                     rb"(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*[ \t]*(?:#.*)?$")
 
 
@@ -305,7 +309,12 @@ def _adds_secret(numbers, text):
     for match in _EXPRESSION.finditer(text):
         line += text.count(b"\n", pos, match.start())
         pos = match.start()
-        if _SECRETS.search(match.group(0)):
+        text_of = match.group(0)
+        # Text in a string ('secrets/**') is not the context. A string that is not closed on
+        # its line cannot be told from what follows it, so then nothing is left out.
+        if not any(part.count(b"'") % 2 for part in text_of.split(b"\n")):
+            text_of = _STRING.sub(b"", text_of)
+        if _SECRETS.search(text_of):
             last = line + match.group(0).count(b"\n")
             if any(number in numbers for number in range(line, last + 1)):
                 return True
@@ -333,16 +342,19 @@ def workflow_risks(numbers, old_text, new_text):
     for number, line in new:
         if number not in numbers:
             continue
-        for word, pattern in (("+secret", _INHERIT), ("+write", _WRITE), ("+trigger", _TRIGGER),
-                              ("+indirect", _ALIAS)):
+        for word, pattern in (("+secret", _INHERIT), ("+write", _WRITE), ("+indirect", _ALIAS)):
             if pattern.search(line):
                 found.add(word)
+        if _TRIGGER.search(_CONDITION.sub(b"", line)):
+            found.add("+trigger")
         if b'"' in line and _ESCAPE.search(line) and not _PLAIN_VALUE.match(line):
             found.add("+indirect")
     if _unpinned_actions(new) - _unpinned_actions(old):
         found.add("+action")
     (was_top, was), (top, now) = _permissions(old), _permissions(new)
-    if not top and any(not sets and (was_top or was.get(job)) for job, sets in now.items()):
+    # A new job without permissions may be an old one renamed, if one that had them is gone.
+    gone = any(sets and job not in now for job, sets in was.items())
+    if not top and any(not sets and (was_top or was.get(job, gone)) for job, sets in now.items()):
         found.add("+token-default")
     return sorted(found)
 
@@ -377,12 +389,12 @@ def _agent_tools(text):
     for line in lines[1:]:
         if line.rstrip() == b"---":
             break
-        if not line.strip():
+        if not line.strip() or line.lstrip().startswith(b"#"):
             continue
         depth = _indent(line) if depth is None else depth
-        # A deeper line, a list item or a comment belongs to the key above it. A header written
-        # as one {...} mapping is compared whole.
-        if _indent(line) <= depth and not line.lstrip().startswith((b"-", b"#")):
+        # A deeper line or a list item belongs to the key above it. A header written as one
+        # {...} mapping is compared whole.
+        if _indent(line) <= depth and not line.lstrip().startswith(b"-"):
             inside = line.lstrip().startswith(b"{") or _AGENT_KEY.match(line) is not None
         if inside:
             found.append(line.rstrip())

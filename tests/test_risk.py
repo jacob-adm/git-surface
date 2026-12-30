@@ -242,6 +242,29 @@ CASES = {
         ".opencode/agent/x.md", "---\npermission:\n  bash: ask\n---\n",
         "---\npermission:\n  bash: allow\n---\n",
         ("git-surface.agent-risk", "high", "M +tools")),
+    # Found in a third review.
+    "secret_after_braces_in_a_string": risky(
+        BASE, STEP + "        env:\n"
+        "          B: ${{ format('{{\"token\":\"{0}\"}}', secrets.T) }}\n", "+secret"),
+    "secret_after_braces_in_a_quoted_value": risky(
+        BASE, STEP + "        env:\n"
+        "          B: '${{ format(''{{\"token\":\"{0}\"}}'', secrets.T) }}'\n", "+secret"),
+    "secret_after_an_unclosed_quote": risky(
+        BASE, BASE + "# ${{ don't\n      - run: ${{ secrets.T }}\n", "+secret"),
+    "path_named_secrets_in_a_string": ordinary(
+        BASE, STEP + "        env: {K: \"${{ hashFiles('secrets/**') }}\"}\n"),
+    "event_name_in_a_condition": ordinary(
+        BASE, STEP + "        if: github.event_name == 'workflow_run'\n"
+        "        env: {E: \"${{ github.event_name == 'pull_request_target' }}\"}\n"),
+    "block_under_a_quoted_key": ordinary(BASE, BASE + "        env:\n          \"my key\": |\n"
+                                         "            issues\n"),
+    "job_renamed_without_its_permissions": risky(
+        "on: push\njobs:\n  a:\n    permissions:\n      contents: read\n    steps: []\n",
+        "on: push\njobs:\n  b:\n    steps: []\n", "+token-default"),
+    "agent_header_that_starts_with_a_comment": case(
+        ".claude/agents/x.md", "---\n  # note\nhooks:\n  Stop:\n    - command: a.sh\n---\n",
+        "---\n  # note\nhooks:\n  Stop:\n    - command: b.sh\n---\n",
+        ("git-surface.agent-risk", "high", "M +tools")),
 }
 for _name, _case in CASES.items():
     setattr(RiskTest, "test_" + _name, _case)
@@ -262,12 +285,19 @@ class OtherTest(Base):
                          [("git-surface.agent-risk", "high", "A unparsed")])
 
     def test_hostile_lines_are_read_in_linear_time(self):
-        for piece in (b"\n", b" ", b"${{ ", b"${{ secrets", b':"', b", ", b"!`", b"```!\n", b"on:"):
+        for piece in (b"\n", b" ", b"${{ ", b"${{ secrets", b':"', b", ", b"!`", b"```!\n", b"on:",
+                      b"${{ '", b"'", b"$", b"}", b"'a'"):
             with self.subTest(piece):
                 text = piece * 50000
                 start = time.process_time()
                 classify.workflow_risks(set(range(1, 50002)), text, text)
                 classify.agent_risks(None, text)
+                self.assertLess(time.process_time() - start, 5)
+        for head in (b"  issues", b"  issues:", b"x: ", b"- run: |", b"${{ '"):
+            with self.subTest(head):
+                text = head + b" " * 50000 + b"x"
+                start = time.process_time()
+                classify.workflow_risks({1}, text, text)
                 self.assertLess(time.process_time() - start, 5)
 
     def test_message_names_what_was_added(self):
