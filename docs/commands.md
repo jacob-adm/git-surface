@@ -150,19 +150,27 @@ sentence that says what changed, and the evidence to check it. For the `agent/do
 
 Each finding has:
 
-- `rule`: `git-surface.` and the class, for example `git-surface.ci`.
-- `severity`: fixed by the class, never by what the change contains. `high` for `agent`, `ci`,
-  `hidden`, `hook` and `install`, which run code or instruct an agent or hide text from a
-  reviewer; `medium` for `deps`, `exec` and `repo`. One exception: a `ci` or `hook` record for a
-  file named in a CI or hook file (`named-in`) takes its severity from what the named file is:
-  `medium` for a dependency file (the parts of it that run on install are reported as `install`,
-  `high`), `low` for a documentation or image file (`.md`, `.markdown`, `.mdx`, `.rst`, `.txt`,
-  `.adoc`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`, `.ico`), and `high` for anything
-  else, an install or build or shell file included. In `hidden`, an `<img local` record is
-  `low` and an `<img external` record `medium`; every other hidden kind is `high`.
+- `rule`: `git-surface.` and the class, for example `git-surface.ci`; or
+  `git-surface.ci-risk` and `git-surface.agent-risk`, described below.
+- `severity`: `high` for `ci`, `agent`, `hidden`, `hook` and `install`, which run code or instruct
+  an agent or hide text from a reviewer; `medium` for `deps`, `exec` and `repo`. The exceptions:
+  - A GitHub, Gitea or Forgejo workflow or action file: `git-surface.ci`, `medium`, when the change
+    adds none of the things [Classes](classes.md) lists, and `git-surface.ci-risk`, `high`, when the
+    detail names one or is `unparsed`. A CI file in any other format is not read and stays
+    `git-surface.ci`, `high`.
+  - An agent file: `git-surface.agent`, `medium`, for instruction text whose detail names nothing,
+    and `git-surface.agent-risk`, `high`, for instruction text whose detail names something or is
+    `unparsed`, and for every other agent file (settings, hooks, MCP servers, scripts).
+  - A `ci` or `hook` record for a file named in a CI or hook file (`named-in`) takes its severity
+    from what the named file is: `medium` for a dependency file (the parts of it that run on install
+    are reported as `install`, `high`), `low` for a documentation or image file (`.md`, `.markdown`,
+    `.mdx`, `.rst`, `.txt`, `.adoc`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`, `.ico`), and
+    `high` for anything else, an install or build or shell file included.
+  - In `hidden`, an image tag reported as `local` is `low` and one reported as `external` is
+    `medium` (see [Classes](classes.md)); every other hidden kind is `high`.
 - `message`: the ref, what it does to the file (`adds`, `modifies`, `deletes` or `changes the
   type of`), the kind of file and its path, then what the detail adds: the dependency words for
-  `deps`, `and makes it executable` for `+x`, the files that name it for `named-in`, or the
+  `deps`, what is added for a workflow or agent file, `and makes it executable` for `+x`, the files that name it for `named-in`, or the
   attributes and scripts in parentheses. For `hidden`, what was added and its line.
 - `evidence`: `path` and `ref` from the record; `commit`, the full id of the commit the ref named
   when it was read; and, for `hidden`, `line`, the line in the new file.

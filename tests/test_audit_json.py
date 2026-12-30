@@ -22,7 +22,7 @@ def check_shape(test, doc):
     test.assertEqual(doc["target"]["kind"], "repository")
     for f in doc["findings"]:
         test.assertEqual(set(f), FINDING)
-        test.assertRegex(f["rule"], r"\Agit-surface\.[a-z]+\Z")
+        test.assertRegex(f["rule"], r"\Agit-surface\.[a-z]+(-risk)?\Z")
         test.assertIn(f["severity"], ("high", "medium", "low"))
         test.assertTrue(f["message"])
         test.assertRegex(f["evidence"]["commit"], r"\A[0-9a-f]{40}([0-9a-f]{24})?\Z")
@@ -71,7 +71,7 @@ class ExampleTest(unittest.TestCase):
         got = [(f["rule"], f["severity"], f["message"], f["evidence"].get("line"))
                for f in doc["findings"]]
         self.assertEqual(got, [
-            ("git-surface.ci", "high",
+            ("git-surface.ci", "medium",
              "agent/ci modifies CI file .github/workflows/test.yml", None),
             ("git-surface.exec", "medium",
              "agent/ci adds build or shell file scripts/release.sh and makes it executable",
@@ -202,8 +202,9 @@ class MessageTest(unittest.TestCase):
                 self.assertEqual(severity("ci", named, path), want)
         self.assertEqual(severity("hook", "M named-in .pre-commit-config.yaml", "README.md"),
                          "low")
-        # A CI or hook file itself, and every other class, keep their fixed severity.
-        self.assertEqual(severity("ci", "M", ".github/workflows/t.yml"), "high")
+        # A CI file in a format that is not read, a hook file, and every other class keep their
+        # fixed severity; tests/test_risk.py has the workflow and agent files.
+        self.assertEqual(severity("ci", "M", ".gitlab-ci.yml"), "high")
         self.assertEqual(severity("hook", "A", ".husky/pre-commit"), "high")
         self.assertEqual(severity("install", "M scripts.postinstall", "package.json"), "high")
         self.assertEqual(severity("deps", "M x 1->2", "package.json"), "medium")

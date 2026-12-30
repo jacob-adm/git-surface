@@ -186,6 +186,26 @@ def config_files(commit):
     return found
 
 
+def _risks(classes, path, status, lines, old, new):
+    """Return {class: detail words} for what a change to a workflow or agent file adds.
+
+    OLD and NEW are (oid, mode). A file that is not plain text (a symbolic link, a submodule,
+    a change of type, a binary file) is "unparsed": its lines do not say what is used.
+    """
+    workflow = "ci" in classes and classify.is_workflow(path)
+    agent = "agent" in classes and classify.is_agent_text(path)
+    if status == "D" or not (workflow or agent):
+        return {}
+    if (status == "T" or new[1] not in (b"100644", b"100755")
+            or (any(b"\0" in text for _, text in lines) and _binary(*new))):
+        words = ["unparsed"]
+    elif workflow:
+        words = classify.workflow_risks({n for n, _ in lines}, blob(*old), blob(*new))
+    else:
+        words = classify.agent_risks(blob(*old), blob(*new))
+    return {"ci" if workflow else "agent": words}
+
+
 def findings(mb, sha, zero):
     """Return the sorted (class, detail, path) findings for one ref.
 
@@ -205,9 +225,10 @@ def findings(mb, sha, zero):
         classes = classify.path_classes(path)
         name = path.rsplit(b"/", 1)[-1]
         lines = added.get(path, [])
+        risks = _risks(classes, path, status, lines, (old_oid, old_mode), (new_oid, new_mode))
         for cls in ("ci", "hook", "agent", "repo", "install"):
             if cls in classes:
-                found.add((cls, status, path))
+                found.add((cls, status + "".join(" " + w for w in risks.get(cls, ())), path))
         if not classes & {"ci", "hook"}:
             for cls, names in classify.named_by(path, configs).items():
                 found.add((cls, status + " named-in " + " ".join(names), path))
