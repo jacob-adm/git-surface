@@ -8,7 +8,7 @@ that follows its class and detail, a one-sentence message and the evidence a rea
 import re
 
 from . import __version__
-from .classify import is_agent_text, is_workflow, path_classes
+from .classify import ORDINARY, is_agent_text, is_workflow, path_classes
 
 FORMAT = "audit-result/1"
 
@@ -43,15 +43,17 @@ _HIDDEN = re.compile(r"\A(.+) line ([1-9][0-9]*)\Z")
 
 
 # Hidden kinds with their own severity; every other hidden kind is high.
-HIDDEN_SEVERITY = {"<img external": "medium", "<img local": "low"}
+HIDDEN_SEVERITY = {"<img external": "medium", "<source external": "medium", ORDINARY: "low"}
 
 
 def _what(found):
     """Name a hidden-content kind as reported in the detail, e.g. "<img" or "U+202E"."""
     if found == "<img external":
         return "an <img> tag showing an image from another server"
-    if found == "<img local":
-        return "an <img> tag showing an image from the repository"
+    if found == "<source external":
+        return "a <source> tag showing an image from another server"
+    if found == ORDINARY:
+        return "HTML a reader can see, or HTML shown as code,"
     if found == "<!--":
         return "an HTML comment"
     if found.startswith("</"):

@@ -45,7 +45,7 @@ Each finding has:
 | Key | Meaning |
 | --- | --- |
 | `rule` | `git-surface.CLASS`: `agent`, `ci`, `hidden`, `hook`, `install`, `deps`, `exec` or `repo`; `git-surface.ci-risk` and `git-surface.agent-risk` for a workflow or agent file change that adds a secret, a write permission, a command or another thing listed in [Classes](classes.md) |
-| `severity` | `high` for `ci-risk`, `agent-risk`, `hidden`, `hook`, `install`; `medium` for `deps`, `exec`, `repo` and for a workflow or instruction text change that adds none of those; [Commands](commands.md#audit-result-output) has the exceptions |
+| `severity` | `high` for `ci-risk`, `agent-risk`, `hidden`, `hook`, `install`; `low` for HTML a reader can see (`hidden`, `html`); `medium` for `deps`, `exec`, `repo` and for a workflow or instruction text change that adds none of those; [Commands](commands.md#audit-result-output) has the exceptions |
 | `message` | One sentence, for example `agent/ci modifies CI file .github/workflows/test.yml` |
 | `evidence` | `path`, `ref`, `commit` (the branch tip) and, for `hidden`, `line` |
 | `record` | The `--json` record: `ref`, `class`, `detail`, `path` |

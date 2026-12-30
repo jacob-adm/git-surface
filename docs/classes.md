@@ -181,8 +181,8 @@ byte; a NUL byte further on does not stop the checks.
 
 - In Markdown files (`*.md`, `*.markdown`, `*.mdx`, case-insensitive): an HTML comment `<!--`,
   or an opening or closing tag `img`, `picture`, `source`, `svg`, `script`, `style`, `iframe`,
-  `object`, `embed`, `link`, `meta`, `base`, `form`, `input` or `details`, in any case. Tags in
-  fenced code blocks count too.
+  `object`, `embed`, `link`, `meta`, `base`, `form`, `input` or `details`, in any case. HTML a
+  reader can see is reported once per file, as `html`; see below.
 - In every text file, these characters:
   - zero-width and directional marks: U+200B to U+200F, U+2060 to U+2064, U+FEFF (except as
     the first character of a file), U+061C. A zero-width joiner U+200D between two emoji, as in
@@ -207,14 +207,32 @@ reader cannot see can track who opens the page; an image on another server makes
 viewer fetch from that server. A URL committed to the repository is fixed text anyone can read,
 so a query string in it is not treated as data leaving (status badges use them):
 
-- `<img local`: a relative path (an image in the repository) or an inline `data:` image;
+- `html`: a relative path (an image in the repository) or an inline `data:` image;
 - `<img external`: an image on another server, with or without a query string;
 - `<img`: anything else: an image sized zero (`width` or `height` 0) or hidden (`hidden`, or a
   style with `display: none`, `visibility: hidden`, `opacity: 0` or a zero width or height),
   another URL scheme, no `src`, or a tag not closed on its line.
 
+A file has one `html` record for all the HTML it adds that a reader can see, at the first line
+that has any:
+
+- an image in the repository, as above;
+- `picture`, `source`, `svg`, `input` and `details`, and their closing tags. Such a tag keeps its
+  own record, for example `<svg`, when it is hidden (as an `<img>` can be, or `type="hidden"`),
+  has an `on...` attribute, has a style or attributes that cannot be read there (an entity, a
+  variable or `{...props}`), or is not closed on its line within 2,000 bytes. A `source` from
+  another server is `<source external`;
+- any listed tag shown as code: in a fenced block, or in a code span that begins and ends on one
+  line. When it is not certain that text is code, its tags are reported as live: in a paragraph
+  where backticks do not pair up on a line, after a tag, a backslash or an unusual link, and in the
+  rest of the file after a fence that is indented by more than three spaces, stands in a list item's
+  first line or a quote, or follows such a paragraph without a blank line.
+
+A comment is always reported as `<!--`, also in code. `script`, `style`, `iframe`, `object`,
+`embed`, `link`, `meta`, `base` and `form` outside code are always reported by name.
+
 Detail: what was found and the line, in the new file, of its first occurrence, for example
-`<img line 12`, `<img local line 5`, `<!-- line 3` or `U+202E line 40`. A file has one line per
+`<img line 12`, `html line 5`, `<!-- line 3` or `U+202E line 40`. A file has one line per
 kind found.
 
 U+200D (zero-width joiner) is part of many emoji, so an added emoji can be reported. That is
