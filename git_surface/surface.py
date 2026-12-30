@@ -200,7 +200,7 @@ def _risks(classes, path, status, lines, old, new):
             or (any(b"\0" in text for _, text in lines) and _binary(*new))):
         words = ["unparsed"]
     elif workflow:
-        words = classify.workflow_risks(lines, blob(*old), blob(*new))
+        words = classify.workflow_risks({n for n, _ in lines}, blob(*old), blob(*new))
     else:
         words = classify.agent_risks(blob(*old), blob(*new))
     return {"ci" if workflow else "agent": words}

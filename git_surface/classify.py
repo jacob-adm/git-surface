@@ -202,11 +202,10 @@ YAML_SUFFIXES = (b".yml", b".yaml")
 # GitHub's own actions: whoever controls them controls the runner as well.
 PLATFORM_ACTIONS = (b"actions/", b"github/")
 
-# The secrets context: a name in it, an index, all of it as an argument, or a line that breaks off
-# inside an expression. Prose such as "scan for secrets" is none of these.
-_SECRET = re.compile(rb"(?<![\w.-])secrets\s*(?:\.\s*[\w*]|\[)|\(\s*secrets\s*[,)]"
-                     rb"|\$\{\{(?:(?!\}\}|\$\{\{).)*(?<![\w.-])secrets\s*$"
-                     rb"|(?<![\w.-])secrets[\"']?\s*:\s*[\"']?inherit\b", re.I)
+# An expression, over several lines or not closed; and the secrets context in one.
+_EXPRESSION = re.compile(rb"\$\{\{.*?(?:\}\}|\Z)", re.S)
+_SECRETS = re.compile(rb"(?<![\w.-])secrets(?![\w-])", re.I)
+_INHERIT = re.compile(rb"(?:^|\bsecrets[\"']?\s*:)\s*[\"']?inherit[\"']?\s*(?:[,}#]|$)")
 _WRITE = re.compile(rb"(?:^|:)\s*[\"']?write(?:-all)?[\"']?\s*(?:[,}#]|$)")
 # Triggers that run with the repository's token or secrets on something an outsider does.
 _TRIGGER = re.compile(rb"(?<![\w.-])(?:pull_request_target|workflow_run|issue_comment"
@@ -218,11 +217,16 @@ _TRIGGER = re.compile(rb"(?<![\w.-])(?:pull_request_target|workflow_run|issue_co
                       rb"|^[\"']?on[\"']?\s*:.*(?<![\w.-])(?:issues|discussion)(?![\w-])")
 _USES = re.compile(rb"(?:^|[\s{,-])[\"']?uses[\"']?\s*:\s*[\"']?([^\s\"',}#]+)")
 _PINNED = re.compile(rb"@(?:[0-9a-f]{40}|[0-9a-f]{64}|sha256:[0-9a-f]{64})\Z")
-# A value this line does not show: a YAML alias, or an escape in a double-quoted YAML string. A
-# quote after a word is a shell string in a run: block, where the escape is ordinary text.
-_INDIRECT = re.compile(rb"(?:^|[:,\[{-])\s*(?:\*[A-Za-z0-9_][\w-]*\s*(?:[,\]}#]|$)"
-                       rb"|\"[^\"]*\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}))")
-_PERMISSIONS = re.compile(rb"^([ \t]*)[\"']?permissions[\"']?[ \t]*:", re.M)
+# A value this line does not show: a YAML alias, or an escape in a double-quoted string. In a
+# value that starts with an ordinary character (run: printf "\x1b") a quote is ordinary text.
+_ALIAS = re.compile(rb"(?:^|[:,\[{-])\s*\*[A-Za-z0-9_][\w-]*\s*(?:[,\]}#]|$)")
+_ESCAPE = re.compile(rb"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})")
+_PLAIN_VALUE = re.compile(rb"^\s*(?:-\s+)*[\w.-]+\s*:\s+[^\s\"'\[{!&*|>]")
+_PERMISSIONS = re.compile(rb"^[ \t]*[\"']?permissions[\"']?[ \t]*:")
+_JOBS = re.compile(rb"^[\"']?jobs[\"']?[ \t]*:")
+# "run: |" and the like: the deeper lines that follow are text, not YAML.
+_BLOCK = re.compile(rb"^([ \t]*(?:-[ \t]+)*)([\"']?[\w.-]+[\"']?[ \t]*:[ \t]*)?"
+                    rb"(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*[ \t]*(?:#.*)?$")
 
 
 def is_workflow(path):
@@ -233,59 +237,112 @@ def is_workflow(path):
             or _basename(path) in (b"action.yml", b"action.yaml"))
 
 
+def _indent(line):
+    return len(line) - len(line.lstrip(b" \t"))
+
+
 def _yaml_lines(text):
-    """Split at LF and at CR, which YAML also reads as a line break."""
-    return re.split(rb"[\r\n]", text or b"")
+    """Return [(line number, line)] for the lines of TEXT that are YAML.
+
+    Comments and the text of block scalars (run: |) are left out. A CR ends a line, as in YAML;
+    the numbers count LF only, as git does.
+    """
+    found, block = [], None
+    for number, whole in enumerate((text or b"").split(b"\n"), 1):
+        for line in whole.split(b"\r"):
+            if not line.strip():
+                continue
+            if block is not None and _indent(line) > block:
+                continue
+            block = None
+            if line.lstrip().startswith(b"#"):
+                continue
+            found.append((number, line))
+            match = _BLOCK.match(line)
+            if match:
+                # With a key, the text is deeper than the key; without, than the last dash.
+                prefix = match.group(1)
+                block = len(prefix) if match.group(2) else len(prefix.rstrip()) - 1
+    return found
 
 
-def _unpinned_actions(text):
+def _unpinned_actions(lines):
     """Return the names of the actions and reusable workflows used at a tag, branch or nothing.
 
     Left out: a path in this repository (./) and the platform's own actions.
     """
     found = set()
-    for line in _yaml_lines(text):
-        if line.lstrip().startswith(b"#"):
-            continue
+    for _, line in lines:
         for ref in _USES.findall(line):
             if not (ref.startswith((b"./",) + PLATFORM_ACTIONS) or _PINNED.search(ref)):
                 found.add(ref.split(b"@", 1)[0])
     return found
 
 
-def _permission_keys(text):
-    """Return (True if TEXT sets permissions for the whole workflow, how often it sets any)."""
-    indents = _PERMISSIONS.findall(text)
-    return b"" in indents, len(indents)
+def _permissions(lines):
+    """Return (True if permissions are set for the whole workflow, {job: True if it sets any})."""
+    top, jobs, depth, job = False, {}, None, None
+    in_jobs = False
+    for _, line in lines:
+        indent = _indent(line)
+        sets = _PERMISSIONS.match(line) is not None
+        if indent == 0:
+            top = top or sets
+            in_jobs = _JOBS.match(line) is not None
+        elif in_jobs:
+            depth = indent if depth is None else depth
+            if indent <= depth:
+                job = line.split(b":", 1)[0].strip(b" \t\"'")
+                jobs[job] = False
+            elif sets:
+                jobs[job] = True
+    return top, jobs
 
 
-def workflow_risks(added, old_text, new_text):
+def _adds_secret(numbers, text):
+    """Return True if an expression that uses the secrets context has a line in NUMBERS."""
+    line, pos = 1, 0
+    for match in _EXPRESSION.finditer(text):
+        line += text.count(b"\n", pos, match.start())
+        pos = match.start()
+        if _SECRETS.search(match.group(0)):
+            last = line + match.group(0).count(b"\n")
+            if any(number in numbers for number in range(line, last + 1)):
+                return True
+    return False
+
+
+def workflow_risks(numbers, old_text, new_text):
     """Return the detail words for what a change to a workflow or action file adds.
 
     "+action": an action or reusable workflow not pinned to a commit, that was not used
     unpinned before. "+indirect": a value the line does not show. "+secret": a secret.
-    "+token-default": the job's token falls back to the repository's default permissions.
+    "+token-default": a job's token falls back to the repository's default permissions.
     "+trigger": a trigger outsiders can set off. "+write": a write permission.
 
     Args:
-        added: [(new line number, line bytes)] of the file.
+        numbers: The set of added line numbers in NEW_TEXT.
         old_text: The old content (bytes), or None if the file is new.
         new_text: The new content, bytes.
     """
     found = set()
-    for _, text in added:
-        for line in _yaml_lines(text):
-            # An expression in a comment inside a run: block is still expanded.
-            if line.lstrip().startswith(b"#") and b"${{" not in line:
-                continue
-            for word, pattern in (("+secret", _SECRET), ("+write", _WRITE),
-                                  ("+trigger", _TRIGGER), ("+indirect", _INDIRECT)):
-                if pattern.search(line):
-                    found.add(word)
-    if _unpinned_actions(new_text) - _unpinned_actions(old_text):
+    old, new = _yaml_lines(old_text), _yaml_lines(new_text)
+    # Expressions are expanded everywhere, also in the text and comments of a run: block.
+    if _adds_secret(numbers, new_text):
+        found.add("+secret")
+    for number, line in new:
+        if number not in numbers:
+            continue
+        for word, pattern in (("+secret", _INHERIT), ("+write", _WRITE), ("+trigger", _TRIGGER),
+                              ("+indirect", _ALIAS)):
+            if pattern.search(line):
+                found.add(word)
+        if b'"' in line and _ESCAPE.search(line) and not _PLAIN_VALUE.match(line):
+            found.add("+indirect")
+    if _unpinned_actions(new) - _unpinned_actions(old):
         found.add("+action")
-    (was_top, was), (top, now) = _permission_keys(old_text or b""), _permission_keys(new_text)
-    if not top and (was_top or now < was):
+    (was_top, was), (top, now) = _permissions(old), _permissions(new)
+    if not top and any(not sets and (was_top or was.get(job)) for job, sets in now.items()):
         found.add("+token-default")
     return sorted(found)
 
@@ -297,8 +354,8 @@ AGENT_TEXT_NAMES = {b".cursorrules", b".windsurfrules"}
 # block, and the header keys that set hooks, MCP servers or what the agent may do.
 _AGENT_INLINE = re.compile(rb"(?:^|(?<=\s))!`[^`\n]+`", re.M)
 _AGENT_BLOCK = re.compile(rb"^[ \t]*```![^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.M | re.S)
-_AGENT_KEY = re.compile(rb"[\"']?(?:hooks|(?:dis)?allowed-?tools|tools|mcp-?servers"
-                        rb"|permission-?mode)[\"']?\s*:", re.I)
+_AGENT_KEY = re.compile(rb"\s*[\"']?(?:hooks|(?:dis)?allowed-?tools|tools|mcp-?servers"
+                        rb"|permissions?(?:-?mode)?)[\"']?\s*:", re.I)
 
 
 def is_agent_text(path):
@@ -316,14 +373,18 @@ def _agent_tools(text):
     lines = text.splitlines()
     if not lines or lines[0].rstrip() != b"---":
         return []
-    found, inside = [], False
+    found, inside, depth = [], False, None
     for line in lines[1:]:
         if line.rstrip() == b"---":
             break
-        # A line that is indented, a list item, blank or a comment belongs to the key above it.
-        if line.strip() and not line.startswith((b" ", b"\t", b"-", b"#")):
-            inside = _AGENT_KEY.match(line) is not None
-        if inside and line.strip():
+        if not line.strip():
+            continue
+        depth = _indent(line) if depth is None else depth
+        # A deeper line, a list item or a comment belongs to the key above it. A header written
+        # as one {...} mapping is compared whole.
+        if _indent(line) <= depth and not line.lstrip().startswith((b"-", b"#")):
+            inside = line.lstrip().startswith(b"{") or _AGENT_KEY.match(line) is not None
+        if inside:
             found.append(line.rstrip())
     return found
 
@@ -339,8 +400,8 @@ def agent_risks(old_text, new_text):
         old_text: The old content (bytes), or None if the file is new.
         new_text: The new content, bytes.
     """
-    old_text = (old_text or b"").replace(b"\r\n", b"\n")
-    new_text = new_text.replace(b"\r\n", b"\n")
+    old_text, new_text = (re.sub(rb"\A\xef\xbb\xbf", b"", text or b"").replace(b"\r\n", b"\n")
+                          for text in (old_text, new_text))
     found = []
     if _agent_commands(new_text) - _agent_commands(old_text):
         found.append("+command")

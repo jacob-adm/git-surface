@@ -24,14 +24,15 @@ the change adds, for example `M +secret +write`:
 - `+indirect`: a value the line does not show, a YAML alias (`*name`) or an escape such as `\x5f`
   in a double-quoted string;
 - `+secret`: a use of the `secrets` context, or `secrets: inherit`;
-- `+token-default`: `permissions` removed, so that a job's token falls back to the repository's
-  default permissions;
+- `+token-default`: `permissions` removed, so that the token of a job falls back to the
+  repository's default permissions;
 - `+trigger`: `pull_request_target`, `workflow_run`, `issue_comment`, `discussion_comment`, `issues`
   or `discussion`, which run with the repository's token on something an outsider does;
 - `+write`: a permission set to `write`, or `write-all`.
 
 All but `+action` and `+token-default` are read from the added lines, so a line that already held a
-secret and is edited or moved counts. The file is read line by line, not parsed as YAML. A symbolic
+secret and is edited or moved counts. The file is read line by line, not parsed as YAML; the text of
+a block such as `run: |` is searched for secrets only. A symbolic
 link, a change of type or a binary file is `unparsed`, for example `A unparsed`. No word means none
 of these was found, not that the change is harmless: a changed `run:` command is not named.
 
@@ -72,7 +73,7 @@ Detail: the status letter, then, for instruction text (`.md`, `.markdown`, `.mdx
   ```` ```! ```` block) that the old version did not have;
 - `+tools`: a difference in what the header (between the first two `---` lines) sets for hooks,
   MCP servers or tool permissions (`hooks`, `tools`, `allowed-tools`, `disallowed-tools`,
-  `mcpServers`, `permissionMode`). Removing one counts: an agent without `tools` may use them all.
+  `mcpServers`, `permission`, `permissionMode`). Removing one counts: an agent without `tools` may use them all.
 
 A symbolic link, a change of type or a binary file is `unparsed`.
 

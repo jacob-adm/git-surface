@@ -27,17 +27,22 @@ STEP = BASE + "      - run: deploy\n"
 
 class Base(unittest.TestCase):
 
+    @classmethod
+    def setUpClass(cls):
+        # One repository for the class; every test starts its branches again from main.
+        cls.repo = Repo()
+        cls.addClassCleanup(cls.repo.cleanup)
+        cls.repo.commit("init")
+
     def setUp(self):
-        self.repo = Repo()
-        self.addCleanup(self.repo.cleanup)
-        self.repo.commit("init")
+        self.repo.git("checkout", "-q", "-f", "-B", "base", "main")
 
     def change(self, path, old, new):
-        """Commit OLD on main and NEW on a branch; return [(rule, severity, detail)] for PATH."""
+        """Commit OLD on "base" and NEW on "b"; return [(rule, severity, detail)] for PATH."""
         if old is not None:
             self.repo.write(path, old)
             self.repo.commit("old")
-        self.repo.branch("b")
+        self.repo.git("checkout", "-q", "-B", "b")
         if new is None:
             self.repo.remove(path)
         else:
@@ -46,7 +51,7 @@ class Base(unittest.TestCase):
         return self.audit(path)
 
     def audit(self, path):
-        code, out, err = self.repo.surface("--audit-json", "main", data="b\n")
+        code, out, err = self.repo.surface("--audit-json", "base", data="b\n")
         self.assertEqual((code, err), (1, b""))
         found = json.loads(out)["findings"]
         self.messages = [f["message"] for f in found]
@@ -203,6 +208,40 @@ CASES = {
         ".claude/agents/x.md", "---\nname: x\ntools: Read\n---\nold\n",
         "---\nname: x\ndescription: y\ntools: Read\n---\nnew\n",
         ("git-surface.agent", "medium", "M")),
+    # Found in a second review.
+    "secret_expression_over_three_lines": risky(
+        BASE, BASE + "      - run: ${{ toJSON(\n          secrets\n          ) }}\n", "+secret"),
+    "secrets_file_name": ordinary(BASE, BASE + "      - run: helm up -f config/secrets.yaml\n"),
+    "escape_after_an_escaped_quote": risky(
+        BASE, BASE + '      - run: "echo \\"hi\\" ${{ \\x73ecrets.T }}"\n', "+indirect"),
+    "escape_in_a_tagged_string": risky(
+        BASE, BASE.replace("on: push", 'on: !!str "pull_request\\x5ftarget"'), "+indirect"),
+    "shell_escape_on_its_own_line": ordinary(
+        BASE, BASE + "      - run: |\n          c=(\n          \"\\x1b[31m\"\n          )\n"),
+    "shell_escape_in_a_plain_value": ordinary(
+        BASE, BASE + "      - run: printf \"\\x1b[31mred\"\n"),
+    "script_that_names_issues": ordinary(
+        BASE, BASE + "      - run: |\n          const { issues } = context\n"),
+    "yaml_after_a_script": risky(
+        BASE, BASE + "      - run: |\n          make\n      - uses: new/tool@v1\n", "+action"),
+    "permissions_move_between_jobs": risky(
+        "on: push\njobs:\n  a:\n    permissions:\n      contents: read\n    steps: []\n",
+        "on: push\njobs:\n  a:\n    steps: []\n  b:\n    permissions:\n      contents: read\n",
+        "+token-default"),
+    "job_with_permissions_deleted": ordinary(
+        "on: push\njobs:\n  a:\n    steps: []\n  b:\n    permissions:\n      contents: read\n",
+        "on: push\njobs:\n  a:\n    steps: []\n"),
+    "agent_indented_header": case(
+        ".claude/agents/x.md", "---\n  name: x\n  tools: Read\n---\n",
+        "---\n  name: x\n  tools: Read, Bash\n---\n",
+        ("git-surface.agent-risk", "high", "M +tools")),
+    "agent_header_after_a_byte_order_mark": case(
+        ".claude/agents/x.md", "\ufeff---\ntools: Read\n---\n", "\ufeff---\ntools: Bash\n---\n",
+        ("git-surface.agent-risk", "high", "M +tools")),
+    "agent_permission_key": case(
+        ".opencode/agent/x.md", "---\npermission:\n  bash: ask\n---\n",
+        "---\npermission:\n  bash: allow\n---\n",
+        ("git-surface.agent-risk", "high", "M +tools")),
 }
 for _name, _case in CASES.items():
     setattr(RiskTest, "test_" + _name, _case)
@@ -212,7 +251,7 @@ class OtherTest(Base):
 
     def test_a_symbolic_link_is_not_read(self):
         # Its content is a path, which does not say what the file it names holds.
-        self.repo.branch("b")
+        self.repo.git("checkout", "-q", "-B", "b")
         self.repo.write("target", "x.txt")
         oid = self.repo.git("rev-parse", ":target").strip().decode("ascii")
         for path in (WORKFLOW, "AGENTS.md"):
@@ -227,7 +266,7 @@ class OtherTest(Base):
             with self.subTest(piece):
                 text = piece * 50000
                 start = time.process_time()
-                classify.workflow_risks([(1, text)], text, text)
+                classify.workflow_risks(set(range(1, 50002)), text, text)
                 classify.agent_risks(None, text)
                 self.assertLess(time.process_time() - start, 5)
 
