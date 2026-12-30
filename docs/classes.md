@@ -66,12 +66,13 @@ depth, `AGENTS.override.md` and the `opencode` files) give 17 pull requests an e
 12 of them had none before.
 
 Detail: the status letter, then, for instruction text (`.md`, `.markdown`, `.mdx`, `.mdc`, `.txt`,
-`.cursorrules`, `.windsurfrules`), one word for each kind of thing an added line holds:
+`.cursorrules`, `.windsurfrules`), one word for each kind of thing the change adds:
 
 - `+command`: a shell command the agent runs when it loads the file (`` !`command` `` or a
-  ```` ```! ```` block);
-- `+tools`: a header key that sets hooks, MCP servers or tool permissions (`hooks`,
-  `allowed-tools`, `tools`, `mcpServers`, `permissionMode`).
+  ```` ```! ```` block) that the old version did not have;
+- `+tools`: a difference in what the header (between the first two `---` lines) sets for hooks,
+  MCP servers or tool permissions (`hooks`, `tools`, `allowed-tools`, `disallowed-tools`,
+  `mcpServers`, `permissionMode`). Removing one counts: an agent without `tools` may use them all.
 
 A symbolic link, a change of type or a binary file is `unparsed`.
 

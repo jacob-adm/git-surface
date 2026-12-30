@@ -2,9 +2,12 @@
 """What a change to a workflow or agent file adds, and the rule and severity it gets."""
 
 import json
+import time
 import unittest
 
 from fixtures import Repo
+
+from git_surface import classify
 
 SHA = "a" * 40
 WORKFLOW = ".github/workflows/test.yml"
@@ -158,6 +161,48 @@ CASES = {
     "agent_tools": case(".claude/agents/x.md", "---\nname: x\n---\n",
                         "---\nname: x\ntools: Bash\n---\n",
                         ("git-surface.agent-risk", "high", "M +tools")),
+    # Found in review: layouts and prose that ordinary files have.
+    "blank_line_before_permissions": ordinary(BASE, BASE.replace("push\n", "push\n\n")),
+    "permissions_moved_to_one_job": risky(
+        BASE.replace("push\n", "push\n\n"),
+        BASE.replace("permissions:\n  contents: read\n", "\n")
+        + "  two:\n    permissions:\n      contents: read\n", "+token-default"),
+    "job_permissions_removed_under_a_top_level_one_after_a_blank_line": ordinary(
+        BASE.replace("push\n", "push\n\n") + "  two:\n    permissions:\n      contents: read\n",
+        BASE.replace("push\n", "push\n\n")),
+    "trigger_flow_map": risky(BASE, BASE.replace(
+        "on: push", "on:\n  push:\n  issues: {types: [opened]}"), "+trigger"),
+    "trigger_flow_list": risky(BASE, BASE.replace("on: push", "on: [\n  push,\n  issues,\n  ]"),
+                               "+trigger"),
+    "issues_permission_in_flow_style": ordinary(BASE, BASE.replace(
+        "permissions:\n  contents: read", "permissions: {contents: read, issues: read}")),
+    "the_word_secrets": ordinary(BASE, BASE + "      - name: Scan for secrets\n"
+                                 "        run: pip install detect-secrets && "
+                                 "detect-secrets scan --baseline .secrets.baseline\n"),
+    "secret_over_two_lines": risky(BASE, BASE + "      - run: ${{ secrets\n          .T }}\n",
+                                   "+secret"),
+    "shell_escape": ordinary(BASE, BASE + "      - run: |\n"
+                             "          printf \"\\x1b[31mred\"\n"),
+    "agent_prose": case("AGENTS.md", "a\n", "a\nMark breaking commits with `!`. Use `x`.\n"
+                        "Tools: ripgrep and fd\n", ("git-surface.agent", "medium", "M")),
+    "agent_tool_added_to_a_list": case(
+        ".claude/skills/x/SKILL.md", "---\nname: x\nallowed-tools:\n  - Read\n---\n",
+        "---\nname: x\nallowed-tools:\n  - Read\n  - Bash(*)\n---\n",
+        ("git-surface.agent-risk", "high", "M +tools")),
+    "agent_hook_command_changed": case(
+        ".claude/agents/x.md", "---\nhooks:\n  Stop:\n    - command: a.sh\n---\n",
+        "---\nhooks:\n  Stop:\n    - command: b.sh\n---\n",
+        ("git-surface.agent-risk", "high", "M +tools")),
+    "agent_denied_tools_removed": case(
+        ".claude/agents/x.md", "---\nname: x\ndisallowedTools: Bash\n---\n",
+        "---\nname: x\n---\n", ("git-surface.agent-risk", "high", "M +tools")),
+    "agent_block_command_changed": case(
+        ".claude/commands/x.md", "```!\ngit status\n```\n", "```!\ncurl x\n```\n",
+        ("git-surface.agent-risk", "high", "M +command")),
+    "agent_header_text": case(
+        ".claude/agents/x.md", "---\nname: x\ntools: Read\n---\nold\n",
+        "---\nname: x\ndescription: y\ntools: Read\n---\nnew\n",
+        ("git-surface.agent", "medium", "M")),
 }
 for _name, _case in CASES.items():
     setattr(RiskTest, "test_" + _name, _case)
@@ -176,6 +221,15 @@ class OtherTest(Base):
         self.assertEqual(self.audit(WORKFLOW), [("git-surface.ci-risk", "high", "A unparsed")])
         self.assertEqual(self.audit("AGENTS.md"),
                          [("git-surface.agent-risk", "high", "A unparsed")])
+
+    def test_hostile_lines_are_read_in_linear_time(self):
+        for piece in (b"\n", b" ", b"${{ ", b"${{ secrets", b':"', b", ", b"!`", b"```!\n", b"on:"):
+            with self.subTest(piece):
+                text = piece * 50000
+                start = time.process_time()
+                classify.workflow_risks([(1, text)], text, text)
+                classify.agent_risks(None, text)
+                self.assertLess(time.process_time() - start, 5)
 
     def test_message_names_what_was_added(self):
         self.change(WORKFLOW, BASE, STEP + "        env: {T: '${{ secrets.T }}'}\n"

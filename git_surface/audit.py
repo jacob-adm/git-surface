@@ -34,7 +34,7 @@ ADDS = {
     "+indirect": "a YAML alias or escape that hides a value",
     "+secret": "a secret",
     "+token-default": "a fallback to the default token permissions",
-    "+tools": "hooks, MCP servers or tool permissions",
+    "+tools": "a change of hooks, MCP servers or tool permissions",
     "+trigger": "a trigger outsiders can set off",
     "+write": "a write permission",
 }

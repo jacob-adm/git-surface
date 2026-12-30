@@ -202,19 +202,27 @@ YAML_SUFFIXES = (b".yml", b".yaml")
 # GitHub's own actions: whoever controls them controls the runner as well.
 PLATFORM_ACTIONS = (b"actions/", b"github/")
 
-_SECRET = re.compile(rb"\bsecrets\s*(?:[.\[)]|$)|\bsecrets[\"']?\s*:\s*[\"']?inherit\b", re.I)
+# The secrets context: a name in it, an index, all of it as an argument, or a line that breaks off
+# inside an expression. Prose such as "scan for secrets" is none of these.
+_SECRET = re.compile(rb"(?<![\w.-])secrets\s*(?:\.\s*[\w*]|\[)|\(\s*secrets\s*[,)]"
+                     rb"|\$\{\{(?:(?!\}\}|\$\{\{).)*(?<![\w.-])secrets\s*$"
+                     rb"|(?<![\w.-])secrets[\"']?\s*:\s*[\"']?inherit\b", re.I)
 _WRITE = re.compile(rb"(?:^|:)\s*[\"']?write(?:-all)?[\"']?\s*(?:[,}#]|$)")
 # Triggers that run with the repository's token or secrets on something an outsider does.
 _TRIGGER = re.compile(rb"(?<![\w.-])(?:pull_request_target|workflow_run|issue_comment"
                       rb"|discussion_comment)(?![\w-])"
-                      rb"|^\s*(?:-\s*)?[\"']?(?:issues|discussion)[\"']?\s*:?\s*(?:#.*)?$"
+                      # Also the names of permissions (issues: read), so only as a list item or
+                      # as a key with nothing or a mapping after it.
+                      rb"|(?:^|[\[,{])\s*(?:-\s*)?[\"']?(?:issues|discussion)[\"']?\s*"
+                      rb"(?:[,\]}]|:\s*\{|:?\s*(?:#.*)?$)"
                       rb"|^[\"']?on[\"']?\s*:.*(?<![\w.-])(?:issues|discussion)(?![\w-])")
 _USES = re.compile(rb"(?:^|[\s{,-])[\"']?uses[\"']?\s*:\s*[\"']?([^\s\"',}#]+)")
 _PINNED = re.compile(rb"@(?:[0-9a-f]{40}|[0-9a-f]{64}|sha256:[0-9a-f]{64})\Z")
-# A value this line does not show: a YAML alias, or an escape in a double-quoted string.
-_INDIRECT = re.compile(rb"(?:^|[:,\[{-])\s*\*[A-Za-z0-9_][\w-]*\s*(?:[,\]}#]|$)"
-                       rb"|\"[^\"]*\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})")
-_PERMISSIONS = re.compile(rb"^(\s*)[\"']?permissions[\"']?\s*:", re.M)
+# A value this line does not show: a YAML alias, or an escape in a double-quoted YAML string. A
+# quote after a word is a shell string in a run: block, where the escape is ordinary text.
+_INDIRECT = re.compile(rb"(?:^|[:,\[{-])\s*(?:\*[A-Za-z0-9_][\w-]*\s*(?:[,\]}#]|$)"
+                       rb"|\"[^\"]*\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}))")
+_PERMISSIONS = re.compile(rb"^([ \t]*)[\"']?permissions[\"']?[ \t]*:", re.M)
 
 
 def is_workflow(path):
@@ -285,11 +293,12 @@ def workflow_risks(added, old_text, new_text):
 # Agent files that are only read as instructions. Any other agent file can run something.
 AGENT_TEXT_SUFFIXES = MARKDOWN_SUFFIXES + (b".mdc", b".txt")
 AGENT_TEXT_NAMES = {b".cursorrules", b".windsurfrules"}
-# In a command, skill or subagent file: a shell command run when it is loaded, and the header
-# keys that set hooks, MCP servers or what the agent may do without asking.
-_AGENT_COMMAND = re.compile(rb"!`|^\s*```!")
-_AGENT_TOOLS = re.compile(rb"^\s*[\"']?(?:hooks|allowed-tools|tools|mcp-?servers|permission-?mode)"
-                          rb"[\"']?\s*:", re.I)
+# In a command, skill or subagent file: a shell command run when it is loaded, inline or as a
+# block, and the header keys that set hooks, MCP servers or what the agent may do.
+_AGENT_INLINE = re.compile(rb"(?:^|(?<=\s))!`[^`\n]+`", re.M)
+_AGENT_BLOCK = re.compile(rb"^[ \t]*```![^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.M | re.S)
+_AGENT_KEY = re.compile(rb"[\"']?(?:hooks|(?:dis)?allowed-?tools|tools|mcp-?servers"
+                        rb"|permission-?mode)[\"']?\s*:", re.I)
 
 
 def is_agent_text(path):
@@ -297,16 +306,47 @@ def is_agent_text(path):
     return path.lower().endswith(AGENT_TEXT_SUFFIXES) or _basename(path) in AGENT_TEXT_NAMES
 
 
-def agent_risks(added):
-    """Return the detail words for what a change to an agent instruction file adds."""
-    found = set()
-    for _, text in added:
-        for line in _yaml_lines(text):
-            if _AGENT_COMMAND.search(line):
-                found.add("+command")
-            if _AGENT_TOOLS.search(line):
-                found.add("+tools")
-    return sorted(found)
+def _agent_commands(text):
+    """Return the shell commands an agent runs when it loads the file."""
+    return set(_AGENT_INLINE.findall(text)) | set(_AGENT_BLOCK.findall(text))
+
+
+def _agent_tools(text):
+    """Return the header lines (between the first two "---") under a key _AGENT_KEY names."""
+    lines = text.splitlines()
+    if not lines or lines[0].rstrip() != b"---":
+        return []
+    found, inside = [], False
+    for line in lines[1:]:
+        if line.rstrip() == b"---":
+            break
+        # A line that is indented, a list item, blank or a comment belongs to the key above it.
+        if line.strip() and not line.startswith((b" ", b"\t", b"-", b"#")):
+            inside = _AGENT_KEY.match(line) is not None
+        if inside and line.strip():
+            found.append(line.rstrip())
+    return found
+
+
+def agent_risks(old_text, new_text):
+    """Return the detail words for what a change to an agent instruction file adds.
+
+    "+command": a command run on loading that the old version did not have. "+tools": a header
+    key for hooks, MCP servers or tools that differs, removed ones included, as an agent
+    without a tools key may use every tool.
+
+    Args:
+        old_text: The old content (bytes), or None if the file is new.
+        new_text: The new content, bytes.
+    """
+    old_text = (old_text or b"").replace(b"\r\n", b"\n")
+    new_text = new_text.replace(b"\r\n", b"\n")
+    found = []
+    if _agent_commands(new_text) - _agent_commands(old_text):
+        found.append("+command")
+    if _agent_tools(new_text) != _agent_tools(old_text):
+        found.append("+tools")
+    return found
 
 
 def became_executable(old_mode, new_mode):

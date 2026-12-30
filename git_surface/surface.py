@@ -202,7 +202,7 @@ def _risks(classes, path, status, lines, old, new):
     elif workflow:
         words = classify.workflow_risks(lines, blob(*old), blob(*new))
     else:
-        words = classify.agent_risks(lines)
+        words = classify.agent_risks(blob(*old), blob(*new))
     return {"ci" if workflow else "agent": words}
 
 
