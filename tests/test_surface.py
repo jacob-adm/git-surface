@@ -284,8 +284,7 @@ class SurfaceTest(unittest.TestCase):
                              "page.html": "<img src=x>\n"})
         self.assertEqual(self.run_one("b"), (1, [
             [b"b", b"hidden", b"<!-- line 5", b"README.md"],
-            [b"b", b"hidden", b"<details line 6", b"README.md"],
-            [b"b", b"hidden", b"<img local line 4", b"README.md"]]))
+            [b"b", b"hidden", b"html line 4", b"README.md"]]))
 
     def test_hidden_characters_in_any_text_file(self):
         self.on_branch("b", {
@@ -346,7 +345,7 @@ class SurfaceTest(unittest.TestCase):
         code, rows = self.run_one("b")
         self.assertEqual(code, 1)
         self.assertEqual({r[3]: r[2] for r in rows if r[1] == b"hidden"}, {
-            b"local.md": b"<img local line 1", b"ext.md": b"<img external line 1",
+            b"local.md": b"html line 1", b"ext.md": b"<img external line 1",
             b"track.md": b"<img external line 1", b"zero.md": b"<img line 1",
             b"style.md": b"<img line 1", b"split.md": b"<img line 1"})
 
@@ -432,7 +431,7 @@ class SurfaceTest(unittest.TestCase):
     def test_quoted_path_is_matched(self):
         self.on_branch("b", {"d\u00e9j\u00e0 vu/notes.md": "<img src=x>\n"})
         self.assertEqual(self.run_one("b"), (1, [
-            [b"b", b"hidden", b"<img local line 1", "d\u00e9j\u00e0 vu/notes.md".encode("utf-8")]]))
+            [b"b", b"hidden", b"html line 1", "d\u00e9j\u00e0 vu/notes.md".encode("utf-8")]]))
 
     def test_subdirectory_paths_are_root_relative(self):
         self.on_branch("b", {".github/workflows/x.yml": "on: push\n"})

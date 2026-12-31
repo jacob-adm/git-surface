@@ -8,7 +8,7 @@ that follows its class and detail, a one-sentence message and the evidence a rea
 import re
 
 from . import __version__
-from .classify import is_agent_text, is_workflow, path_classes
+from .classify import ORDINARY, is_agent_text, is_workflow, path_classes
 
 FORMAT = "audit-result/1"
 
@@ -43,15 +43,20 @@ _HIDDEN = re.compile(r"\A(.+) line ([1-9][0-9]*)\Z")
 
 
 # Hidden kinds with their own severity; every other hidden kind is high.
-HIDDEN_SEVERITY = {"<img external": "medium", "<img local": "low"}
+HIDDEN_SEVERITY = {ORDINARY: "low"}
+UNCOVERED = " uncovered"  # after a kind: code that is live now, not an added tag
+HIDDEN_SEVERITY.update((tag + " external", "medium") for tag in (
+    "<details", "<img", "<input", "<picture", "<source", "<svg"))
 
 
 def _what(found):
     """Name a hidden-content kind as reported in the detail, e.g. "<img" or "U+202E"."""
     if found == "<img external":
         return "an <img> tag showing an image from another server"
-    if found == "<img local":
-        return "an <img> tag showing an image from the repository"
+    if found.endswith(" external"):
+        return "an <%s> tag showing something from another server" % found[1:-9]
+    if found == ORDINARY:
+        return "HTML a reader can see, or HTML shown as code,"
     if found == "<!--":
         return "an HTML comment"
     if found.startswith("</"):
@@ -66,6 +71,10 @@ def message(ref, cls, detail, path):
     """Return one sentence that says what the record means."""
     if cls == "hidden":
         match = _HIDDEN.match(detail)
+        if match and match.group(1).endswith(UNCOVERED):
+            return "%s may make %s in %s at line %s live: it was shown as code, and the lines " \
+                "around it changed" % (ref, _what(match.group(1)[:-len(UNCOVERED)]), path,
+                                       match.group(2))
         if match:
             return "%s adds %s to %s at line %s" % (ref, _what(match.group(1)), path,
                                                     match.group(2))
@@ -133,7 +142,9 @@ def finding(row, commit):
         match = _HIDDEN.match(row["detail"])
         if match:
             evidence["line"] = int(match.group(2))
-            severity = HIDDEN_SEVERITY.get(match.group(1))
+            kind = match.group(1)
+            severity = HIDDEN_SEVERITY.get(kind[:-len(UNCOVERED)] if kind.endswith(UNCOVERED)
+                                           else kind)
     suffix = ""
     judged = risk(row)
     if judged:

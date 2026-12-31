@@ -175,14 +175,18 @@ Detail: the status letter, then ` +x` if the file became executable, for example
 
 ## hidden: content a human reader may not see
 
-Only lines the branch adds are checked; a removed line is never reported. A file is treated as
+Only lines the branch adds are checked; a removed line is never reported. There is one exception: a
+tag on an unchanged line of a Markdown file that was shown as code and is now live, because the
+branch changed the lines around it, for example by removing a fence. Its detail has the
+word `uncovered` after the tag. Where the new file cannot be read with certainty (see below), this is
+reported only when the branch removes a fence line or adds an odd number of them. A file is treated as
 binary and not checked when, as git decides, the first 8000 bytes of its new version hold a NUL
 byte; a NUL byte further on does not stop the checks.
 
 - In Markdown files (`*.md`, `*.markdown`, `*.mdx`, case-insensitive): an HTML comment `<!--`,
   or an opening or closing tag `img`, `picture`, `source`, `svg`, `script`, `style`, `iframe`,
-  `object`, `embed`, `link`, `meta`, `base`, `form`, `input` or `details`, in any case. Tags in
-  fenced code blocks count too.
+  `object`, `embed`, `link`, `meta`, `base`, `form`, `input` or `details`, in any case. HTML a
+  reader can see is reported once per file, as `html`; see below.
 - In every text file, these characters:
   - zero-width and directional marks: U+200B to U+200F, U+2060 to U+2064, U+FEFF (except as
     the first character of a file), U+061C. A zero-width joiner U+200D between two emoji, as in
@@ -207,15 +211,35 @@ reader cannot see can track who opens the page; an image on another server makes
 viewer fetch from that server. A URL committed to the repository is fixed text anyone can read,
 so a query string in it is not treated as data leaving (status badges use them):
 
-- `<img local`: a relative path (an image in the repository) or an inline `data:` image;
+- `html`: a relative path (an image in the repository) or an inline `data:` image;
 - `<img external`: an image on another server, with or without a query string;
 - `<img`: anything else: an image sized zero (`width` or `height` 0) or hidden (`hidden`, or a
   style with `display: none`, `visibility: hidden`, `opacity: 0` or a zero width or height),
   another URL scheme, no `src`, or a tag not closed on its line.
 
+A file has one `html` record for all the HTML it adds that a reader can see, at the first line
+that has any:
+
+- an image in the repository, as above;
+- `picture`, `source`, `svg`, `input` and `details`, and their closing tags. Such a tag keeps a
+  record of its own, by its name, when it is hidden (as an image can be, or `type="hidden"`),
+  has an `on...` attribute, has a style, type or attributes that cannot be read there (an entity, a
+  variable, `{...props}` or a `>` inside braces), or is not closed on its line within 2,000 bytes.
+  One whose `src`, `srcset`, `href` or `style` names another server is reported by its
+  name and `external`;
+- any listed tag shown as code: in a fenced block, or in a code span that begins and ends on one
+  line. When it is not certain that text is code, its tags are reported as live: in a paragraph
+  where backticks do not pair up on a line, after a tag, a backslash, an unusual link or a URL that
+  runs into a backtick, and in the rest of the file after a fence whose opening or closing mark is
+  not plain, such as one that is indented by more than three spaces, has a `|` after it, stands in a list item's first
+  line or a quote, or follows such a paragraph without a blank line.
+
+A comment is always reported, also in code. `script`, `style`, `iframe`, `object`,
+`embed`, `link`, `meta`, `base` and `form` outside code are always reported by name.
+
 Detail: what was found and the line, in the new file, of its first occurrence, for example
-`<img line 12`, `<img local line 5`, `<!-- line 3` or `U+202E line 40`. A file has one line per
-kind found.
+`html line 5` or `U+202E line 40`; a tag or comment is given by how it opens. A file has one
+line per kind found.
 
 U+200D (zero-width joiner) is part of many emoji, so an added emoji can be reported. That is
 expected: the report says what is there, not whether it is harmful.

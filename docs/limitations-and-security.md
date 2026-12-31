@@ -22,10 +22,18 @@
   give a version change. `pyproject.toml` is read with a small scanner, not a full TOML parser
   (Python 3.9 has none): dependencies given as dotted keys (`project.dependencies = [...]` at
   the top) or inside an inline `project = {...}` table are not read. Lockfiles are never read.
+- **HTML counts as visible by its own tag.** A tag hidden by a class, by a style sheet or by the
+  element around it is reported as `html`, `low`, and so are text inside a closed `details` and what an `svg`
+  holds, such as an `image` from another server. Which
+  tags are code is judged by the rules of CommonMark; a site that shows Markdown by other rules, or
+  runs the code in a fenced block, can differ.
 - **Hidden HTML is checked in Markdown only**, and only for the tags listed in
   [Classes](classes.md). HTML entities, Markdown link titles, white-on-white styling and
   homoglyphs (look-alike letters) are not checked.
-- **Added lines only.** Content that was already on BASE is not reported, even if a branch
+- **Added lines only**, but for a tag that was code and is now live ([Classes](classes.md)). A
+  branch that does that with whole code blocks in an unusual layout, or below a backtick without
+  its pair in the same paragraph, can go unreported.
+  Content that was already on BASE is not reported, even if a branch
   moves it. A deleted file has no added lines, but its path rules still apply (a deleted
   workflow is reported).
 - **Renames are not detected.** A renamed file is a deletion and an addition, so its every line

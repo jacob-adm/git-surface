@@ -213,15 +213,20 @@ class MessageTest(unittest.TestCase):
         def finding(detail):
             return audit.finding({"ref": "r", "class": "hidden", "detail": detail, "path": "a.md"},
                                  "a" * 40)
-        self.assertEqual(finding("<img local line 2")["severity"], "low")
+        self.assertEqual(finding("html line 2")["severity"], "low")
+        self.assertEqual(finding("<source external line 2")["severity"], "medium")
         self.assertEqual(finding("<img external line 2")["severity"], "medium")
         self.assertEqual(finding("<img line 2")["severity"], "high")
         self.assertEqual(finding("<picture line 2")["severity"], "high")
         self.assertEqual(finding("<!-- line 2")["severity"], "high")
-        self.assertEqual(finding("<img local line 2")["message"],
-                         "r adds an <img> tag showing an image from the repository to a.md "
-                         "at line 2")
-        self.assertEqual(finding("<img local line 2")["evidence"]["line"], 2)
+        self.assertEqual(finding("html line 2")["message"],
+                         "r adds HTML a reader can see, or HTML shown as code, to a.md at line 2")
+        self.assertEqual(finding("<script uncovered line 2")["severity"], "high")
+        self.assertEqual(finding("<img external uncovered line 2")["severity"], "medium")
+        self.assertEqual(finding("<script uncovered line 2")["message"],
+                         "r may make an <script> tag in a.md at line 2 live: it was shown as code, "
+                         "and the lines around it changed")
+        self.assertEqual(finding("html line 2")["evidence"]["line"], 2)
 
     def test_line_only_for_hidden(self):
         f = audit.finding({"ref": "r", "class": "deps", "detail": "M x line 3", "path": "p"},

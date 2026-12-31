@@ -166,8 +166,9 @@ Each finding has:
     are reported as `install`, `high`), `low` for a documentation or image file (`.md`, `.markdown`,
     `.mdx`, `.rst`, `.txt`, `.adoc`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`, `.ico`), and
     `high` for anything else, an install or build or shell file included.
-  - In `hidden`, an image tag reported as `local` is `low` and one reported as `external` is
-    `medium` (see [Classes](classes.md)); every other hidden kind is `high`.
+  - In `hidden`, `html` (HTML a reader can see, or HTML shown as code) is `low`, and a tag
+    reported as `external` is `medium` (see [Classes](classes.md)); every other hidden
+    kind is `high`.
 - `message`: the ref, what it does to the file (`adds`, `modifies`, `deletes` or `changes the
   type of`), the kind of file and its path, then what the detail adds: the dependency words for
   `deps`, what is added for a workflow or agent file, `and makes it executable` for `+x`, the files that name it for `named-in`, or the

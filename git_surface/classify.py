@@ -4,6 +4,8 @@
 Nothing here runs git. docs/classes.md lists every rule below in prose; keep them together.
 """
 
+import bisect
+import collections
 import json
 import re
 
@@ -434,26 +436,44 @@ def is_markdown(path):
 
 # --- Content rules ----------------------------------------------------------------------
 
-def hidden_findings(path, added):
+def hidden_findings(path, added, new_text=None):
     """Return {kind: first line number} for hidden content on added lines.
 
     Args:
         path: The path, bytes; Markdown files also get the HTML check.
         added: [(new line number, line bytes)] in line order.
+        new_text: A function returning the whole new file, bytes or None. It is called only
+            when a Markdown file has a tag, to tell a tag shown as code from a live one.
 
     Returns:
-        A dict from a kind ("<img", "<!--", "U+202E", or a range label) to the line number
-        of its first occurrence.
+        A dict from a kind ("<script", "html", "<!--", "U+202E", or a range label) to the line
+        number of its first occurrence.
     """
     found = {}
     markdown = is_markdown(path)
+    shown = None  # the parts of the file shown as code, once a tag needs them
     for number, line in added:
         if markdown:
+            read = 0  # the end of the last visible tag: a tag inside it was read with it
             for match in HTML.finditer(line):
                 tag = match.group(1)
                 kind = "<" + tag.decode("ascii").lower() if tag else "<!--"
-                if kind == "<img" and b"/" not in match.group(0):
-                    kind = _img_kind(line[match.end():])
+                if tag:
+                    if shown is None:
+                        shown = _markdown_code((new_text() if new_text else None) or b"")
+                    if _covered(shown.get(number, ()), match.start(), len(line)):
+                        kind = ORDINARY
+                    elif b"/" in match.group(0):
+                        kind = ORDINARY if kind in _SHOWN or kind == "<img" else kind
+                    elif kind == "<img":
+                        kind = _img_kind(line[match.end():])
+                    elif kind in _SHOWN:
+                        if kind in found or match.start() < read:
+                            continue
+                        rest = line[match.end():match.end() + _TAG_LIMIT]
+                        kind = _shown_kind(kind, rest)
+                        if kind == ORDINARY:
+                            read = match.end() + _TAG_END.match(rest).end()
                 found.setdefault(kind, number)
         text = line.decode("utf-8", "replace")
         for match in _HIDDEN_RE.finditer(text):
@@ -465,6 +485,240 @@ def hidden_findings(path, added):
                 continue
             found.setdefault(_char_kind(code), number)
     return found
+
+
+# One kind for all HTML a reader can see: a file has one such record, whatever it adds.
+ORDINARY = "html"
+
+# Tags that show something and run nothing; the other tags of HTML are always reported.
+_SHOWN = {"<picture", "<source", "<svg", "<input", "<details"}
+_TAG_LIMIT = 2000
+_TAG_END = re.compile(rb"""(?:[^"'>]|"[^"]*"|'[^']*')*>""")
+# Hidden by its style or size, in HTML or in the style object of an MDX tag.
+_HIDING = re.compile(
+    rb"""display['"]?\s*:\s*['"]?none|visibility['"]?\s*:\s*['"]?hidden"""
+    rb"""|(?<![-\w])(?:max-)?(?:opacity|width|height)['"]?\s*[:=]\s*[{'"]*\s*0+(?:\.0*)?(?![.\d])"""
+    # A style or type that cannot be read here: a variable, an entity, an escape, a comment.
+    rb"""|(?<![-\w:])(?:style\s*=\s*\{\s*[^{\s]|type\s*=\s*\{)|\{\s*\.\.\."""
+    rb"""|(?<![-\w:])(?:style|type)\s*=\s*(?:"[^"]*(?:[&\\]|/\*)|'[^']*(?:[&\\]|/\*)|[^\s"'>]*[&\\])""", re.I)
+# An address on another server, or one written so that it cannot be read here.
+_REMOTE = re.compile(rb"""(?:\A|[\s"'=,{`(])(?:[a-z][a-z0-9+.-]*:)?//"""
+                     rb"""|\\|&(?:#|sol|bsol|colon|tab|newline)""", re.I)
+
+
+_XMLNS = re.compile(rb"""xmlns(?::\w+)?\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
+
+
+def _shown_kind(kind, rest):
+    """Return the hidden kind for a tag in _SHOWN, from REST, the bytes after its name.
+
+    KIND itself (reported high) when the tag is hidden, runs a script (an on... attribute), has
+    attributes that cannot be read here or does not end on its line; KIND + " external" for one
+    that names another server, from which the reader's viewer fetches; otherwise ORDINARY.
+    """
+    end = _TAG_END.match(rest)
+    # In MDX a ">" may stand inside {braces}, so the tag goes on after it.
+    if not end or end.group(0).count(b"{") != end.group(0).count(b"}"):
+        return kind
+    attrs = [(name.lower(), value.strip(b"\"'").strip().lower())
+             for name, value in _ATTR.findall(end.group(0))]
+    if _HIDING.search(end.group(0)) or any(
+            name == b"hidden" or name.startswith(b"on") or (name, value) == (b"type", b"hidden")
+            for name, value in attrs):
+        return kind
+    if any(_REMOTE.search(value) for name, value in attrs
+           if name in (b"src", b"srcset", b"href", b"xlink:href", b"style")) or (
+               # The value of an MDX expression is not split into attributes.
+               b"{" in end.group(0) and _REMOTE.search(_XMLNS.sub(b"", end.group(0)))):
+        return kind + " external"
+    return ORDINARY
+
+
+def uncovered_findings(old, new, added):
+    """Return {kind + " uncovered": line} for tags on unchanged lines that were code and are now live.
+
+    A change to the lines around a tag, such as removing a fence, can do that. OLD and NEW are
+    the whole file before and after, bytes; ADDED is the set of new line numbers. Where the new
+    file cannot be read with certainty, a tag is reported only if the change removed a fence line
+    or added an odd number of them: adding a whole block above old code is ordinary.
+    """
+    if not HTML.search(new):
+        return {}
+
+    def tags(text, shown):
+        for number, line in enumerate(text.split(b"\n"), 1):
+            starts = [m.start() for m in HTML.finditer(line) if m.group(1)]
+            if starts:
+                spans = shown.get(number, ())
+                yield number, line, tuple(_covered(spans, at, len(line)) for at in starts)
+
+    def fences(text):
+        return collections.Counter(line.strip() for line in text.split(b"\n")
+                                   if _FENCE_LIKE.match(line))
+
+    before = {}
+    for _, line, covered in tags(old, _markdown_code(old)):
+        before.setdefault(line, set()).add(covered)
+    live = set()
+    lines = [(number, line) for number, line, covered in tags(new, _markdown_code(new, live))
+             if number not in added and line in before and covered not in before[line]
+             and not all(covered)]
+    if any(number not in live for number, _ in lines):
+        was, now = fences(old), fences(new)
+        if not was - now and (sum(now.values()) - sum(was.values())) % 2 == 0:
+            lines = [(number, line) for number, line in lines if number in live]
+    return {kind + " uncovered": number
+            for kind, number in hidden_findings(b"x.md", lines, lambda: new).items()
+            if kind.startswith("<") and kind != "<!--"}
+
+
+def _covered(spans, start, length):
+    """Return True if START is in one of the sorted SPANS of a line of LENGTH bytes."""
+    at = bisect.bisect_right(spans, (start, length))
+    return bool(at) and start < spans[at - 1][1]
+
+
+_FENCE = re.compile(rb"\A( {0,3})(`{3,}|~{3,})(.*)\Z", re.S)
+# Anything that may open or close a fence, also in a list or a quote.
+_FENCE_LIKE = re.compile(rb"\A(?:[\s>*+-]|[0-9]+[.)])*(?:~~~|`{3,}[^`]*\Z)")
+_BLOCK_START = re.compile(rb"```|~~~|<")
+_HTML_START = re.compile(rb"\A\s*<[A-Za-z/!?]")
+# HTML blocks that a blank line ends: these tags, or any tag alone on its line. A line that only
+# begins with another tag is a paragraph.
+_HTML_BLOCK = re.compile(
+    rb"\A\s*</?(?:(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup"
+    rb"|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]"
+    rb"|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option"
+    rb"|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|\Z)"
+    rb"|[a-z][^<>]*>\s*\Z)", re.I)
+# HTML blocks that a blank line does not end; the second also in a list or a quote.
+_RAW_START = re.compile(rb"\A {0,3}<(?:(script|pre|style|textarea)(?![A-Za-z0-9-])|!--)", re.I)
+_OTHER_RAW = re.compile(rb"\A(?:[\s>*+-]|[0-9]+[.)])*<(?:\?|!|(?:script|pre|style|textarea)"
+                        rb"(?![A-Za-z0-9-]))", re.I)
+# Backticks, and what can make a later backtick mean something else: a backslash, a tag or
+# autolink, a link whose address does not plainly end before the next backtick, and a bare URL
+# that runs into one.
+# From the "<" of such a block, when it also ends on its line.
+_CLOSED = re.compile(rb"<(?:!--.*-->|[a-z].*</(?:script|pre|style|textarea)>)", re.I | re.S)
+_TICKS_OR_TAG = re.compile(rb"""`+|\\|<(?=[A-Za-z/!?])|\]:|\]\((?![^`()<"'\\]{0,500}\))"""
+                           rb"""|(?:://|www\.)(?=[^\s<`]{0,300}`|[^\s<`]{301})""", re.I)
+_BOM = b"\xef\xbb\xbf"
+
+
+def _markdown_code(text, live=None):
+    """Return {line number: [(start, end)]}, the parts of a Markdown file shown as code.
+
+    Fenced blocks, and code spans that begin and end on one line. When it is not certain that a
+    part is code, it is left out, so that a tag in it is still reported:
+
+    - until the next blank line, after backticks that do not pair up on their line, a tag, a
+      backslash, an unusual link, or a span with "|", which may be two table cells;
+    - to the end of the file, once it is not certain which mark opens a fence and which closes
+      it: a missed opening mark would make the text after the closing one look like code.
+
+    The numbers of the lines that are certainly not in a fence, and whose first tag is certainly
+    not in a code span, are added to the set LIVE, if given.
+    """
+    live = set() if live is None else live
+    html = False  # in a block of HTML that a blank line ends
+    known = None  # the code found before it was no longer certain what is code
+    ticks = False  # after a backtick in this paragraph that may open a code span
+    code = {}
+    fence = None  # (indent, character, length) of the open fence
+    raw = None    # what ends the open block of raw HTML
+    unsure = False
+    if text.startswith(_BOM) and _BLOCK_START.search(text.split(b"\n", 1)[0]):
+        return code  # parsers differ on whether the first line opens a block
+    for number, line in enumerate(text.split(b"\n"), 1):
+        if b"\r" in line[:-1] or b"\f" in line or b"\v" in line:
+            break  # a line end in Markdown, or a space here and not in Markdown
+        blank = not line.strip()
+        if fence:
+            indent, char, length = fence
+            mark = _FENCE.match(line)
+            if not blank and not line.startswith(b" " * indent):
+                break  # the end of the list the fence is in, or a line of the fence
+            if (mark and mark.group(2)[:1] == char and len(mark.group(2)) >= length
+                    and not mark.group(3).strip()):
+                fence = None
+            elif line.strip()[:length] == char * length and not line.strip().strip(char):
+                break  # in a list a closing mark may be indented further
+            else:
+                code[number] = [(0, len(line))]
+            continue
+        if blank and not raw:
+            unsure = html = ticks = False
+            continue
+        mark = _FENCE.match(line)
+        if (raw or html) and _FENCE_LIKE.match(line):
+            # Text in a block of HTML, but a fence in MDX: read on only for LIVE.
+            if known is None:
+                known, code = code, {}
+        elif _FENCE_LIKE.match(line):
+            if unsure or not mark or b"|" in line:
+                break
+            fence = (len(mark.group(1)), mark.group(2)[:1], len(mark.group(2)))
+            continue
+        if raw or html:
+            live.add(number)
+        if raw:
+            if raw in line.lower():
+                raw, unsure = None, True
+            continue
+        start = _RAW_START.match(line)
+        other = None if start else _OTHER_RAW.match(line)
+        if other and not _CLOSED.match(line, line.index(b"<")):
+            if not ticks:
+                live.add(number)
+            break
+        if start:
+            live.add(number)
+            raw = b"</" + start.group(1).lower() if start.group(1) else b"-->"
+            if raw in line.lower():
+                raw = None
+            unsure = True
+            continue
+        if not unsure and _HTML_BLOCK.match(line):
+            html = True
+            live.add(number)
+        if unsure or _HTML_START.match(line):
+            spans, unsure = [], True
+        else:
+            spans, unsure = _code_spans(line)
+        if not ticks:
+            tag, tick = HTML.search(line), line.find(b"`")
+            if not unsure or tick < 0 or (tag and tag.start() < tick):
+                live.add(number)
+            ticks = unsure and tick >= 0
+        if spans:
+            code[number] = spans
+    return code if known is None else known
+
+
+def _code_spans(line):
+    """Return ([(start, end)] of the code spans in LINE, True if the rest is not certain)."""
+    spans = []
+    marks = list(_TICKS_OR_TAG.finditer(line))
+    ends = {}  # run length -> positions in MARKS, last first
+    for i in range(len(marks) - 1, -1, -1):
+        if marks[i].group(0)[:1] == b"`":
+            ends.setdefault(len(marks[i].group(0)), []).append(i)
+    i = 0
+    while i < len(marks):
+        run = marks[i].group(0)
+        if run[:1] != b"`":
+            return spans, True
+        later = ends[len(run)]
+        while later and later[-1] <= i:
+            later.pop()
+        if not later:
+            return spans, True
+        start, end = marks[i].end(), marks[later[-1]].start()
+        if b"|" in line[start:end]:
+            return spans, True
+        spans.append((start, end))
+        i = later[-1] + 1
+    return spans, False
 
 
 _ATTR = re.compile(rb"""([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?""")
@@ -481,7 +735,7 @@ def _img_kind(rest):
     "<img external": an image on another server. A query string does not raise it: a URL
     committed to the repository is fixed text anyone can read, so it carries no secret, and
     status badges use query strings.
-    "<img local": an image in the repository (a relative path) or inline (data:).
+    ORDINARY: an image in the repository (a relative path) or inline (data:).
     """
     end = rest.find(b">")
     if end < 0:
@@ -501,7 +755,7 @@ def _img_kind(rest):
         return "<img external"
     if re.match(rb"(?i)\A[a-z][a-z0-9+.-]*:", src) and not src.lower().startswith(b"data:"):
         return "<img"
-    return "<img local"
+    return ORDINARY
 
 
 def _ordinary_selector(text, index):

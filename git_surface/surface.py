@@ -266,7 +266,12 @@ def findings(mb, sha, zero):
         # A binary file gets no text checks. git calls a file binary for a NUL byte in its
         # first 8000 bytes only, so a NUL further on cannot hide the lines a reviewer sees.
         if not (any(b"\0" in text for _, text in lines) and _binary(new_oid, new_mode)):
-            for kind, number in classify.hidden_findings(path, lines).items():
+            hidden = classify.hidden_findings(path, lines, lambda: blob(new_oid, new_mode))
+            if status == "M" and classify.is_markdown(path):
+                hidden.update(classify.uncovered_findings(
+                    blob(old_oid, old_mode) or b"", blob(new_oid, new_mode) or b"",
+                    {n for n, _ in lines}))
+            for kind, number in hidden.items():
                 found.add(("hidden", "%s line %d" % (kind, number), path))
     return sorted(found, key=lambda f: (f[0], f[2], f[1].encode("ascii")))
 
