@@ -23,8 +23,8 @@
   (Python 3.9 has none): dependencies given as dotted keys (`project.dependencies = [...]` at
   the top) or inside an inline `project = {...}` table are not read. Lockfiles are never read.
 - **HTML counts as visible by its own tag.** A tag hidden by a class, by a style sheet or by the
-  element around it is reported as `html`, `low`, and so are text inside a closed `<details>` and what an `<svg>`
-  holds, such as an `<image>` from another server. Which
+  element around it is reported as `html`, `low`, and so are text inside a closed `details` and what an `svg`
+  holds, such as an `image` from another server. Which
   tags are code is judged by the rules of CommonMark; a site that shows Markdown by other rules, or
   runs the code in a fenced block, can differ.
 - **Hidden HTML is checked in Markdown only**, and only for the tags listed in

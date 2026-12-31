@@ -177,8 +177,8 @@ Detail: the status letter, then ` +x` if the file became executable, for example
 
 Only lines the branch adds are checked; a removed line is never reported. There is one exception: a
 tag on an unchanged line of a Markdown file that was shown as code and is now live, because the
-branch changed the lines around it, for example by removing a fence. Its detail says `uncovered`, as
-in `<script uncovered line 3`. Where the new file cannot be read with certainty (see below), this is
+branch changed the lines around it, for example by removing a fence. Its detail has the
+word `uncovered` after the tag. Where the new file cannot be read with certainty (see below), this is
 reported only when the branch removes a fence line or adds an odd number of them. A file is treated as
 binary and not checked when, as git decides, the first 8000 bytes of its new version hold a NUL
 byte; a NUL byte further on does not stop the checks.
@@ -221,12 +221,12 @@ A file has one `html` record for all the HTML it adds that a reader can see, at 
 that has any:
 
 - an image in the repository, as above;
-- `picture`, `source`, `svg`, `input` and `details`, and their closing tags. Such a tag keeps its
-  own record, for example `<svg`, when it is hidden (as an `<img>` can be, or `type="hidden"`),
+- `picture`, `source`, `svg`, `input` and `details`, and their closing tags. Such a tag keeps a
+  record of its own, by its name, when it is hidden (as an image can be, or `type="hidden"`),
   has an `on...` attribute, has a style, type or attributes that cannot be read there (an entity, a
   variable, `{...props}` or a `>` inside braces), or is not closed on its line within 2,000 bytes.
-  One whose `src`, `srcset`, `href` or `style` names another server is reported as `external`, for
-  example `<source external`;
+  One whose `src`, `srcset`, `href` or `style` names another server is reported by its
+  name and `external`;
 - any listed tag shown as code: in a fenced block, or in a code span that begins and ends on one
   line. When it is not certain that text is code, its tags are reported as live: in a paragraph
   where backticks do not pair up on a line, after a tag, a backslash, an unusual link or a URL that
@@ -234,12 +234,12 @@ that has any:
   not plain, such as one that is indented by more than three spaces, has a `|` after it, stands in a list item's first
   line or a quote, or follows such a paragraph without a blank line.
 
-A comment is always reported as `<!--`, also in code. `script`, `style`, `iframe`, `object`,
+A comment is always reported, also in code. `script`, `style`, `iframe`, `object`,
 `embed`, `link`, `meta`, `base` and `form` outside code are always reported by name.
 
 Detail: what was found and the line, in the new file, of its first occurrence, for example
-`<img line 12`, `html line 5`, `<!-- line 3` or `U+202E line 40`. A file has one line per
-kind found.
+`html line 5` or `U+202E line 40`; a tag or comment is given by how it opens. A file has one
+line per kind found.
 
 U+200D (zero-width joiner) is part of many emoji, so an added emoji can be reported. That is
 expected: the report says what is there, not whether it is harmful.
